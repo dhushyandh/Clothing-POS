@@ -52,6 +52,7 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
   const loyaltyPoints = transaction.customerLoyaltyPoints || 0
   const itemDiscount = transaction.itemDiscountTotal || 0
   const billDiscount = transaction.billDiscount || 0
+  const rewardDiscount = transaction.rewardDiscount || 0
 
   const lineItems = transaction.items && transaction.items.length > 0
     ? transaction.items.map((i: any) => ({
@@ -69,8 +70,8 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
 
   const totalPcs = lineItems.reduce((s: number, it: any) => s + (it.qty || 1), 0)
   const totalMrp = lineItems.reduce((s: number, it: any) => s + ((it.mrp || Math.round(it.price * 1.25)) * (it.qty || 1)), 0)
-  const effectiveDiscount = (itemDiscount + billDiscount) > 0
-    ? Math.round(itemDiscount + billDiscount)
+  const effectiveDiscount = (itemDiscount + billDiscount + rewardDiscount) > 0
+    ? Math.round(itemDiscount + billDiscount + rewardDiscount)
     : Math.max(0, totalMrp - displayAmount)
   const totalSavings = transaction.totalSavings || effectiveDiscount
 
@@ -105,6 +106,15 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
       splitDetails: transaction.splitDetails,
       isPaid: isPaid,
       claimedGift: claimedGift,
+      rewardInfo:
+        transaction.rewardCode && transaction.rewardDiscount
+          ? {
+              campaignName: transaction.campaignName || 'ALAN Social Reward',
+              rewardCode: transaction.rewardCode,
+              discountLabel: transaction.rewardDiscountLabel || 'Reward Discount',
+              discountAmount: transaction.rewardDiscount,
+            }
+          : undefined,
       notes: transaction.notes,
       returnStatus: transaction.returnStatus,
       footerMessage: footerNotice,
@@ -394,6 +404,26 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
                 )}
               </div>
             </div>
+
+            {transaction.rewardCode && transaction.rewardDiscount ? (
+              <div className="mt-2 p-2 bg-[#FAF6EE] border border-[#C89B62] rounded text-[10px] text-[#161210] space-y-0.5">
+                <div className="font-black uppercase tracking-wide border-b border-[#E5D3B3] pb-0.5">
+                  ALAN Reward Redeemed • Confirmed
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Campaign:</span>
+                  <span className="font-bold">{transaction.campaignName || 'ALAN Reward'}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-slate-600">Reference:</span>
+                  <span className="font-mono font-bold">{transaction.rewardCode}</span>
+                </div>
+                <div className="flex justify-between font-extrabold text-emerald-800">
+                  <span>{transaction.rewardDiscountLabel || 'Promo Benefit'}:</span>
+                  <span className="font-mono">- ₹{Math.round(transaction.rewardDiscount)}</span>
+                </div>
+              </div>
+            ) : null}
 
             {claimedGift && (
               <div className="mt-2 p-2 bg-gradient-to-r from-amber-50 to-[#FEF3C7] border border-amber-300 rounded text-[10px] text-amber-950 font-bold space-y-0.5">

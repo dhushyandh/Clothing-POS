@@ -18,6 +18,7 @@ import {
   X,
   ArrowRight,
   FileText,
+  QrCode,
 } from 'lucide-react'
 import logoImg from '../../assets/alan-logo-white.png'
 import winterDropImg from '../../assets/alan-winter-drop.jpg'
@@ -48,6 +49,7 @@ export const navItems: NavItem[] = [
   { id: 'vendors', label: 'Vendors', icon: Building2 },
   { id: 'customers', label: 'Customers', icon: Users },
   { id: 'gifts', label: 'Discounts & Offers', icon: Gift },
+  { id: 'qr-rewards', label: 'QR Rewards', icon: QrCode },
   { id: 'returns', label: 'Returns & Exchange', icon: RotateCcw },
   { id: 'staff', label: 'Staff & Attendance', icon: CalendarCheck },
   { id: 'reports', label: 'Reports & Analytics', icon: BarChart3 },

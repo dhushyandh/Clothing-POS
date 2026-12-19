@@ -36,14 +36,23 @@ import {
   List,
   Phone,
   UserPlus,
+  QrCode,
+  ShieldCheck,
+  AlertTriangle,
 } from 'lucide-react'
 import { usePosStore, Product, ProductVariant, Customer, Sale } from '../stores/posStore'
+import { useAuthStore } from '../stores/authStore'
+import { rewardsApi } from '../services/api/apiClient'
 import { CopyableInvoice } from '../components/common/CopyableInvoice'
 import { openWhatsAppReceipt } from '../utils/whatsapp'
 import { playScanSuccessSound, playScanErrorSound } from '../utils/barcodeUtils'
 import { ProductGarmentVisual } from '../components/pos/ProductGarmentVisual'
 import { BarcodeLabelPrintModal } from '../components/modals/BarcodeLabelPrintModal'
 import { ClaimGiftModal } from '../components/modals/ClaimGiftModal'
+import {
+  RewardScannerModal,
+  type ActiveRewardReservation,
+} from '../components/modals/RewardScannerModal'
 import giftBoxImg from '../assets/gift-box.png'
 import alanLogoImg from '../assets/alan-logo.png'
 import { toast } from 'sonner'
@@ -85,6 +94,7 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
     clearVoucherDiscount,
   } = usePosStore()
 
+  const { serverAuthenticated } = useAuthStore()
   const [barcodeInput, setBarcodeInput] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedCategory, setSelectedCategory] = useState<string>('all')
@@ -133,6 +143,15 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
   const [splitDetails, setSplitDetails] = useState({ cash: 0, upi: 0, card: 0 })
   const [selectedGift, setSelectedGift] = useState<string>('')
   const [sendWhatsAppOnComplete, setSendWhatsAppOnComplete] = useState<boolean>(true)
+
+  // ALAN QR Reward Checkout Reservation State
+  const [checkoutSessionId, setCheckoutSessionId] = useState<string>(() => `pos-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`)
+  const [isRewardScannerOpen, setIsRewardScannerOpen] = useState(false)
+  const [activeReward, setActiveReward] = useState<ActiveRewardReservation | null>(null)
+  const [rewardValidationError, setRewardValidationError] = useState<string | null>(null)
+  const [dmVerifiedByCashier, setDmVerifiedByCashier] = useState(false)
+  const [isProcessingPayment, setIsProcessingPayment] = useState(false)
+  const [redeemIdempotencyKey, setRedeemIdempotencyKey] = useState<string>('')
 
   const barcodeInputRef = useRef<HTMLInputElement>(null)
 
@@ -216,12 +235,94 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
     return acc + (itemNet * item.product.gstPercent) / 100
   }, 0)
 
-  const calculatedTotal = taxableAmount + taxTotal
+  const rewardDiscountAmount = activeReward && !rewardValidationError ? activeReward.discountAppliedRupees : 0
+  const calculatedTotal = Math.max(0, taxableAmount + taxTotal - rewardDiscountAmount)
   const grandTotal = settings.roundingEnabled ? Math.round(calculatedTotal) : Number(calculatedTotal.toFixed(2))
 
   const totalItemsCount = activeCart.length
   const totalQuantityCount = activeCart.reduce((sum, item) => sum + item.qty, 0)
-  const totalSavings = itemDiscountTotal + billDiscountAmount + voucherDiscountAmount
+  const totalSavings = itemDiscountTotal + billDiscountAmount + voucherDiscountAmount + rewardDiscountAmount
+
+  // Revalidate reserved QR reward whenever cart, discounts, or customer change
+  useEffect(() => {
+    if (!activeReward) return
+    const timer = setTimeout(async () => {
+      try {
+        const res = await rewardsApi.revalidateReward({
+          reservationId: activeReward.reservationId,
+          sessionId: checkoutSessionId,
+          cartItems: activeCart.map((i) => ({
+            productId: i.product.id,
+            categoryId: i.product.categoryId,
+            unitPrice: i.unitPrice,
+            discountAmount: i.discountAmount,
+            qty: i.qty,
+            gstPercent: i.product.gstPercent,
+          })),
+          billDiscountPercent,
+          hasGiftOrVoucherInCart: Boolean(claimedGift || voucherDiscountAmount > 0),
+          customerId: selectedCustomer?.id || null,
+          customerPhone: selectedCustomer?.phone || inlinePhone || null,
+        })
+
+        if (res?.reservationExpired) {
+          setActiveReward(null)
+          setRewardValidationError(null)
+          toast.warning(res.error || 'Reward reservation expired. Please re-scan QR.')
+          return
+        }
+        if (res?.success) {
+          if (res.eligible) {
+            setRewardValidationError(null)
+            setActiveReward((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    discountAppliedPaise: res.discountAppliedPaise,
+                    discountAppliedRupees: res.discountAppliedRupees,
+                    eligibleSubtotalRupees: res.eligibleSubtotalRupees,
+                  }
+                : null
+            )
+          } else {
+            setRewardValidationError(res.error || 'Cart no longer qualifies for this reward.')
+          }
+        }
+      } catch {
+        setRewardValidationError('Unable to verify reward with server right now.')
+      }
+    }, 250)
+    return () => clearTimeout(timer)
+  }, [
+    activeReward?.reservationId,
+    checkoutSessionId,
+    activeCart,
+    billDiscountPercent,
+    voucherDiscountAmount,
+    claimedGift,
+    selectedCustomer?.id,
+    selectedCustomer?.phone,
+    inlinePhone,
+  ])
+
+  const handleReleaseReward = async (reason = 'Removed by cashier') => {
+    if (!activeReward) return
+    const toRelease = activeReward
+    setActiveReward(null)
+    setRewardValidationError(null)
+    setDmVerifiedByCashier(false)
+    setRedeemIdempotencyKey('')
+    try {
+      await rewardsApi.releaseReward({
+        reservationId: toRelease.reservationId,
+        sessionId: checkoutSessionId,
+        reason,
+      })
+      toast.info(`Released reward ${toRelease.rewardCode}`)
+    } catch {
+      // silent release
+    }
+  }
 
   // Find eligible free gifts based on grand total
   const eligibleGifts = giftSchemes
@@ -412,47 +513,162 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
     return matchesCat && matchesSearch && p.status === 'active'
   })
 
-  // Handle final checkout
-  const handleConfirmPayment = () => {
-    if (activeCart.length === 0) return
+  // Handle final checkout (Atomic Server Transaction when ALAN QR Reward attached)
+  const handleConfirmPayment = async () => {
+    if (activeCart.length === 0 || isProcessingPayment) return
 
-    let currentCustomer = selectedCustomer
-    const digits = inlinePhone.replace(/\D/g, '')
+    if (activeReward && rewardValidationError) {
+      toast.error(rewardValidationError)
+      return
+    }
 
-    // If cashier entered a phone number or name without manually clicking 'Attach'
-    if (!currentCustomer && (digits.length >= 7 || inlineName.trim())) {
-      const existing = digits ? customers.find((c) => c.phone === digits) : null
-      if (existing) {
-        currentCustomer = existing
-        setSelectedCustomer(existing)
-      } else {
-        const nameToSave = inlineName.trim() || (digits ? `Customer ${digits.slice(-4)}` : 'Valued Shopper')
-        currentCustomer = addCustomer({
-          name: nameToSave,
-          phone: digits || '9999999999',
-        })
-        setSelectedCustomer(currentCustomer)
+    setIsProcessingPayment(true)
+    try {
+      let currentCustomer = selectedCustomer
+      const digits = inlinePhone.replace(/\D/g, '')
+
+      // If cashier entered a phone number or name without manually clicking 'Attach'
+      if (!currentCustomer && (digits.length >= 7 || inlineName.trim())) {
+        const existing = digits ? customers.find((c) => c.phone === digits) : null
+        if (existing) {
+          currentCustomer = existing
+          setSelectedCustomer(existing)
+        } else {
+          const nameToSave = inlineName.trim() || (digits ? `Customer ${digits.slice(-4)}` : 'Valued Shopper')
+          currentCustomer = addCustomer({
+            name: nameToSave,
+            phone: digits || '9999999999',
+          })
+          setSelectedCustomer(currentCustomer)
+        }
       }
+
+      if (activeReward) {
+        if (!serverAuthenticated) {
+          toast.error('Online server authentication required for ALAN QR reward redemption.')
+          return
+        }
+
+        const idemKey =
+          redeemIdempotencyKey ||
+          `idem-${checkoutSessionId}-${currentInvoiceNo}-${Date.now()}`
+        if (!redeemIdempotencyKey) setRedeemIdempotencyKey(idemKey)
+
+        const customerPhoneForSale = currentCustomer?.phone || digits || undefined
+        const salePayload = {
+          id: `sale-${Date.now()}`,
+          invoiceNo: currentInvoiceNo,
+          billingMode: 'GST',
+          date: `Today, ${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`,
+          customerId: currentCustomer?.id || null,
+          customerName: currentCustomer?.name || inlineName.trim() || 'Walk-in Customer',
+          customerPhone: customerPhoneForSale || null,
+          billDiscountPercent,
+          voucherDiscountAmount,
+          roundingEnabled: settings.roundingEnabled,
+          paymentMethod,
+          splitDetails: paymentMethod === 'Split' ? splitDetails : undefined,
+          claimedGift: selectedGift || claimedGift?.name || null,
+          notes: billNotes || null,
+          customerVisitsCount: currentCustomer ? (currentCustomer.totalVisits || 0) + 1 : 1,
+          customerLoyaltyPoints: currentCustomer?.loyaltyPoints || 0,
+          items: activeCart.map((i) => ({
+            productId: i.product.id,
+            productName: i.selectedVariant
+              ? `${i.product.name} (${i.selectedVariant.size})`
+              : i.product.name,
+            variantId: i.selectedVariant?.id,
+            variantSize: i.selectedVariant?.size,
+            categoryId: i.product.categoryId,
+            sku: i.product.sku,
+            barcode: i.barcodeSnapshot,
+            price: i.unitPrice,
+            unitPrice: i.unitPrice,
+            qty: i.qty,
+            discount: i.discountAmount,
+            discountAmount: i.discountAmount,
+            gstPercent: i.product.gstPercent,
+            total: i.totalPrice,
+          })),
+        }
+
+        let redeemRes: any
+        try {
+          redeemRes = await rewardsApi.redeemRewardAndCheckout({
+            idempotencyKey: idemKey,
+            reservationId: activeReward.reservationId,
+            sessionId: checkoutSessionId,
+            dmVerifiedByCashier,
+            sale: salePayload,
+          })
+        } catch {
+          toast.error('Internet connection lost. Reward sale was NOT completed; please retry.')
+          return
+        }
+
+        if (!redeemRes?.success || !redeemRes.redemption) {
+          toast.error(redeemRes?.error || 'Reward redemption rejected by server.')
+          return
+        }
+
+        const r = redeemRes.redemption
+        const sale = completeCheckout({
+          method: paymentMethod,
+          splitDetails: paymentMethod === 'Split' ? splitDetails : undefined,
+          giftAllocated: selectedGift || undefined,
+          notes: billNotes || undefined,
+          rewardOverride: {
+            rewardCode: r.rewardCode,
+            campaignId: r.campaignId,
+            campaignName: r.campaignName,
+            discountLabel: r.discountLabel,
+            discountAppliedRupees: r.discountAppliedRupees,
+            grandTotalRupees: r.grandTotalRupees,
+            totalSavingsRupees: r.totalSavingsRupees,
+            serverPersisted: true,
+          },
+        })
+
+        setActiveReward(null)
+        setRewardValidationError(null)
+        setDmVerifiedByCashier(false)
+        setRedeemIdempotencyKey('')
+        setCheckoutSessionId(`pos-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`)
+        setIsPaymentModalOpen(false)
+
+        if (sendWhatsAppOnComplete && customerPhoneForSale && customerPhoneForSale !== '9999999999') {
+          openWhatsAppReceipt(sale, customerPhoneForSale)
+        }
+
+        setCompletedSale(sale)
+        handleClearCustomer()
+        setBillNotes('')
+        toast.success(`Completed Reward Sale • ${sale.invoiceNo} (${r.rewardCode})`)
+        return
+      }
+
+      // Standard Offline/Online Billing Checkout (No QR reward)
+      const sale = completeCheckout({
+        method: paymentMethod,
+        splitDetails: paymentMethod === 'Split' ? splitDetails : undefined,
+        giftAllocated: selectedGift || undefined,
+        notes: billNotes || undefined,
+      })
+
+      setIsPaymentModalOpen(false)
+
+      const customerPhone = currentCustomer?.phone || (selectedCustomer as any)?.phone || digits
+      if (sendWhatsAppOnComplete && customerPhone && customerPhone !== '9999999999') {
+        openWhatsAppReceipt(sale, customerPhone)
+      }
+
+      setCompletedSale(sale)
+      handleClearCustomer()
+      setBillNotes('')
+      toast.success(`Completed Sale • ${sale.invoiceNo}`)
+    } finally {
+      setIsProcessingPayment(false)
     }
-
-    const sale = completeCheckout({
-      method: paymentMethod,
-      splitDetails: paymentMethod === 'Split' ? splitDetails : undefined,
-      giftAllocated: selectedGift || undefined,
-      notes: billNotes || undefined,
-    })
-
-    setIsPaymentModalOpen(false)
-
-    const customerPhone = currentCustomer?.phone || (selectedCustomer as any)?.phone || digits
-    if (sendWhatsAppOnComplete && customerPhone && customerPhone !== '9999999999') {
-      openWhatsAppReceipt(sale, customerPhone)
-    }
-
-    setCompletedSale(sale)
-    handleClearCustomer()
-    setBillNotes('')
-    toast.success(`Completed Sale • ${sale.invoiceNo}`)
   }
 
   const handleStartNewBill = () => {
@@ -985,11 +1201,12 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
                 <button
                   type="button"
                   onClick={() => {
-                    if (activeCart.length === 0) return
+                    if (activeCart.length === 0 && !activeReward) return
+                    if (activeReward) handleReleaseReward('Cart cleared by cashier')
                     clearCart()
                     toast.info('Cart cleared')
                   }}
-                  disabled={activeCart.length === 0}
+                  disabled={activeCart.length === 0 && !activeReward}
                   className="flex items-center gap-1 px-2.5 sm:px-3 py-1 bg-white border border-rose-200 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50 transition cursor-pointer disabled:opacity-40"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -1350,6 +1567,17 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
                   <StickyNote className="h-3 sm:h-3.5 w-3 sm:w-3.5 text-slate-500" />
                   <span className="truncate">Notes</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => setIsRewardScannerOpen(true)}
+                  disabled={activeCart.length === 0}
+                  className="flex items-center justify-center sm:justify-start gap-1 sm:gap-1.5 p-1.5 sm:px-2.5 sm:py-1.5 bg-[#161210] hover:bg-[#231D18] text-[#E8C99B] border border-[#C89B62]/50 rounded-xl text-[10px] sm:text-[11px] font-bold transition cursor-pointer disabled:opacity-40"
+                  title="Scan customer's dynamic ALAN Instagram/Campaign Reward QR"
+                >
+                  <QrCode className="h-3 sm:h-3.5 w-3 sm:w-3.5 text-[#E8C99B] shrink-0" />
+                  <span className="truncate">Scan Reward QR</span>
+                </button>
               </div>
 
               {/* Financial Breakdown Table: full-width on mobile, col-span-8 on desktop */}
@@ -1367,6 +1595,42 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
                     - ₹{totalSavings.toFixed(0)}
                   </span>
                 </div>
+
+                {activeReward && (
+                  <div className="p-2 rounded-xl bg-[#FAF6EE] border border-[#C89B62]/60 text-[11px] space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-bold text-[#161210] truncate">
+                        {activeReward.campaignName} ({activeReward.rewardCode})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleReleaseReward('Cashier removed reward')}
+                        className="text-rose-600 hover:underline font-bold shrink-0 cursor-pointer"
+                      >
+                        Remove
+                      </button>
+                    </div>
+                    <div className="flex items-center justify-between text-emerald-800 font-bold">
+                      <span>{activeReward.discountLabel} • {activeReward.holderName}</span>
+                      <span className="font-mono">- ₹{rewardDiscountAmount.toFixed(2)}</span>
+                    </div>
+                    <label className="flex items-center gap-1.5 text-[10px] text-slate-700 pt-0.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={dmVerifiedByCashier}
+                        onChange={(e) => setDmVerifiedByCashier(e.target.checked)}
+                        className="rounded"
+                      />
+                      <span>Instagram DM verified (recommended for unfamiliar claim)</span>
+                    </label>
+                    {rewardValidationError && (
+                      <div className="flex items-center gap-1 text-rose-700 font-bold pt-0.5">
+                        <AlertTriangle className="h-3 w-3 shrink-0" />
+                        <span>{rewardValidationError}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <div className="flex justify-between items-center text-slate-500">
                   <span>GST (12%)</span>
@@ -1668,10 +1932,11 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
               </button>
               <button
                 type="button"
+                disabled={isProcessingPayment}
                 onClick={handleConfirmPayment}
-                className="px-6 py-2 bg-emerald-gradient hover:brightness-105 text-white rounded-xl text-xs font-black shadow-md cursor-pointer"
+                className="px-6 py-2 bg-emerald-gradient hover:brightness-105 text-white rounded-xl text-xs font-black shadow-md cursor-pointer disabled:opacity-50"
               >
-                Confirm Payment & Complete Sale
+                {isProcessingPayment ? 'Committing Transaction...' : 'Confirm Payment & Complete Sale'}
               </button>
             </div>
           </div>
@@ -1973,6 +2238,27 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
         isOpen={isGiftModalOpen}
         onClose={() => setIsGiftModalOpen(false)}
         onOpenCustomerSelect={() => setIsCustomerModalOpen(true)}
+      />
+
+      {/* 9. ALAN QR REWARD SCANNER MODAL */}
+      <RewardScannerModal
+        isOpen={isRewardScannerOpen}
+        onClose={() => setIsRewardScannerOpen(false)}
+        sessionId={checkoutSessionId}
+        cartItems={activeCart}
+        billDiscountPercent={billDiscountPercent}
+        hasGiftOrVoucherInCart={Boolean(claimedGift || voucherDiscountAmount > 0)}
+        customerId={selectedCustomer?.id || null}
+        customerPhone={selectedCustomer?.phone || inlinePhone || null}
+        customerName={selectedCustomer?.name || inlineName || null}
+        serverAuthenticated={serverAuthenticated}
+        onReserved={(reservation) => {
+          setActiveReward(reservation)
+          setRewardValidationError(null)
+          setDmVerifiedByCashier(false)
+          setRedeemIdempotencyKey(`idem-${checkoutSessionId}-${Date.now()}`)
+          toast.success(`ALAN Reward Reserved: ${reservation.rewardCode} (-₹${reservation.discountAppliedRupees})`)
+        }}
       />
     </div>
   )

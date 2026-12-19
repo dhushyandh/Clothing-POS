@@ -1,5 +1,5 @@
-import { ALAN_LOGO_DATA_URL } from './billLogo'
-import { generateBarcodeSvg } from './barcodeUtils'
+import { ALAN_LOGO_DATA_URL } from './billLogo.ts'
+import { generateBarcodeSvg } from './barcodeUtils.ts'
 
 export interface ReceiptItem {
   name: string
@@ -40,6 +40,12 @@ export interface ReceiptData {
   isPaid?: boolean
   paidAt?: string
   claimedGift?: string
+  rewardInfo?: {
+    campaignName: string
+    rewardCode: string
+    discountLabel?: string
+    discountAmount: number
+  }
   notes?: string
   totalSavings?: number
   returnStatus?: string
@@ -450,6 +456,30 @@ export function generateReceiptHtml(data: ReceiptData): string {
             ${effectiveDiscount > 0 ? `<span>You Saved ₹${effectiveDiscount}</span>` : ''}
           </div>
         </div>
+
+        ${data.rewardInfo ? `
+          <div style="border: 1.5px solid #000; border-radius: 4px; padding: 4px 6px; margin: 5px 0; font-size: ${is58 ? '8px' : '9.2px'}; background: #fafafa;">
+            <div class="bold" style="text-transform: uppercase; border-bottom: 1px dashed #444; padding-bottom: 2px; margin-bottom: 2px;">
+              ALAN REWARD REDEEMED (CONFIRMED)
+            </div>
+            <div style="display: flex; justify-content: space-between;">
+              <span>Campaign:</span>
+              <span class="bold">${data.rewardInfo.campaignName}</span>
+            </div>
+            <div style="display: flex; justify-content: space-between;">
+              <span>Reward Ref:</span>
+              <span class="mono bold">${data.rewardInfo.rewardCode}</span>
+            </div>
+            <div style="display: flex; justify-content: space-between;">
+              <span>Benefit (${data.rewardInfo.discountLabel || 'Promo'}):</span>
+              <span class="mono bold">- ₹${Math.round(data.rewardInfo.discountAmount)}</span>
+            </div>
+            <div style="display: flex; justify-content: space-between; font-weight: 900; border-top: 1px dashed #444; margin-top: 2px; padding-top: 2px;">
+              <span>Final Payable:</span>
+              <span class="mono">Rs.${Math.round(netTotal)}</span>
+            </div>
+          </div>
+        ` : ''}
 
         ${data.claimedGift ? `
           <div style="border: 1.5px solid #000; border-radius: 4px; padding: 4px 6px; margin: 4px 0; font-size: ${is58 ? '8px' : '9.5px'};">

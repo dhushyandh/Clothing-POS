@@ -257,6 +257,9 @@ model Sale {
   paymentDetails     Json?         // Split payments or transaction references
   status             SaleStatus    @default(COMPLETED)
   giftAllocated      String?
+  rewardDiscount     Decimal       @default(0.0) @db.Decimal(10, 2)
+  rewardCode         String?
+  campaignId         String?
   idempotencyKey     String?       @unique // Concurrency guard against duplicate submits
   createdAt          DateTime      @default(now())
 
@@ -292,4 +295,170 @@ model SaleItem {
   @@index([saleId])
   @@index([productId])
   @@map("sale_items")
+}
+
+// =========================================================================
+// ALAN QR-Based Rewards & Social Media Campaign Management Models
+// =========================================================================
+
+model RewardCampaign {
+  id                         String         @id @default(uuid())
+  code                       String         @unique
+  name                       String
+  description                String?
+  campaignType               String         @default("instagram_giveaway") @map("campaign_type")
+  bannerUrl                  String?        @map("banner_url")
+  instagramReelUrl           String?        @map("instagram_reel_url")
+  influencerName             String?        @map("influencer_name")
+  discountType               String         @default("percentage") @map("discount_type")
+  discountValue              Int            @map("discount_value") // basis points (%) or paise (fixed)
+  maxDiscountPaise           Int?           @map("max_discount_paise")
+  minPurchasePaise           Int            @default(0) @map("min_purchase_paise")
+  maxRewards                 Int            @default(100) @map("max_rewards")
+  issuedCount                Int            @default(0) @map("issued_count")
+  redemptionLimitPerReward   Int            @default(1) @map("redemption_limit_per_reward")
+  transferable               Boolean        @default(false)
+  allowStacking              Boolean        @default(false) @map("allow_stacking")
+  redemptionChannel          String         @default("in_store") @map("redemption_channel")
+  eligibleCategoryIds        Json           @default("[]") @map("eligible_category_ids")
+  eligibleProductIds         Json           @default("[]") @map("eligible_product_ids")
+  defaultRewardValidityDays  Int            @default(7) @map("default_reward_validity_days")
+  termsAndConditions         String?        @map("terms_and_conditions")
+  publicCampaignSlug         String?        @unique @map("public_campaign_slug")
+  status                     String         @default("active")
+  startsAt                   DateTime       @default(now()) @map("starts_at")
+  endsAt                     DateTime       @map("ends_at")
+  createdBy                  String?        @map("created_by")
+  createdAt                  DateTime       @default(now()) @map("created_at")
+  updatedAt                  DateTime       @updatedAt @map("updated_at")
+
+  coupons                    RewardCoupon[]
+  redemptions                RewardRedemption[]
+  auditLogs                  RewardAuditLog[]
+
+  @@index([status, startsAt, endsAt])
+  @@map("reward_campaigns")
+}
+
+model RewardCoupon {
+  id                    String         @id @default(uuid())
+  rewardCode            String         @unique @map("reward_code")
+  campaignId            String         @map("campaign_id")
+  campaign              RewardCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  claimTokenHash        String         @unique @map("claim_token_hash")
+  customerId            String?        @map("customer_id")
+  holderName            String         @map("holder_name")
+  holderPhoneNormalized String?        @map("holder_phone_normalized")
+  holderPhoneMasked     String?        @map("holder_phone_masked")
+  instagramUsername     String?        @map("instagram_username")
+  discountType          String         @map("discount_type")
+  discountValue         Int            @map("discount_value")
+  maxDiscountPaise      Int?           @map("max_discount_paise")
+  minPurchasePaise      Int            @default(0) @map("min_purchase_paise")
+  status                String         @default("issued")
+  issuedAt              DateTime       @default(now()) @map("issued_at")
+  claimExpiresAt        DateTime       @map("claim_expires_at")
+  redeemExpiresAt       DateTime       @map("redeem_expires_at")
+  claimedAt             DateTime?      @map("claimed_at")
+  reservedAt            DateTime?      @map("reserved_at")
+  redeemedAt            DateTime?      @map("redeemed_at")
+  revokedAt             DateTime?      @map("revoked_at")
+  revokeReason          String?        @map("revoke_reason")
+  issuedBy              String?        @map("issued_by")
+  revokedBy             String?        @map("revoked_by")
+  reissueCount          Int            @default(0) @map("reissue_count")
+  suspiciousAttempts    Int            @default(0) @map("suspicious_attempts")
+  notes                 String?
+  createdAt             DateTime       @default(now()) @map("created_at")
+  updatedAt             DateTime       @updatedAt @map("updated_at")
+
+  claims                RewardClaim[]
+  reservations          RewardReservation[]
+  redemption            RewardRedemption?
+  auditLogs             RewardAuditLog[]
+
+  @@index([campaignId, status])
+  @@index([holderPhoneNormalized])
+  @@map("reward_coupons")
+}
+
+model RewardClaim {
+  id                 String       @id @default(uuid())
+  rewardId           String       @map("reward_id")
+  reward             RewardCoupon @relation(fields: [rewardId], references: [id], onDelete: Cascade)
+  campaignId         String       @map("campaign_id")
+  claimIpHash        String?      @map("claim_ip_hash")
+  userAgentSummary   String?      @map("user_agent_summary")
+  dmVerificationNote String?      @map("dm_verification_note")
+  claimedAt          DateTime     @default(now()) @map("claimed_at")
+
+  @@index([rewardId])
+  @@map("reward_claims")
+}
+
+model RewardReservation {
+  id                   String       @id @default(uuid())
+  rewardId             String       @map("reward_id")
+  reward               RewardCoupon @relation(fields: [rewardId], references: [id], onDelete: Cascade)
+  sessionId            String       @map("session_id")
+  terminalId           String       @default("Counter-01") @map("terminal_id")
+  cashierId            String?      @map("cashier_id")
+  cashierName          String       @map("cashier_name")
+  customerId           String?      @map("customer_id")
+  status               String       @default("active")
+  reservedDiscountPaise Int         @default(0) @map("reserved_discount_paise")
+  cartSubtotalPaise    Int          @default(0) @map("cart_subtotal_paise")
+  reservedAt           DateTime     @default(now()) @map("reserved_at")
+  expiresAt            DateTime     @map("expires_at")
+  releasedAt           DateTime?    @map("released_at")
+  committedAt          DateTime?    @map("committed_at")
+  releaseReason        String?      @map("release_reason")
+
+  @@index([status, expiresAt])
+  @@map("reward_reservations")
+}
+
+model RewardRedemption {
+  id                  String         @id @default(uuid())
+  rewardId            String         @unique @map("reward_id")
+  reward              RewardCoupon   @relation(fields: [rewardId], references: [id], onDelete: Restrict)
+  campaignId          String         @map("campaign_id")
+  campaign            RewardCampaign @relation(fields: [campaignId], references: [id], onDelete: Restrict)
+  reservationId       String?        @map("reservation_id")
+  saleId              String?        @map("sale_id")
+  invoiceNo           String         @map("invoice_no")
+  customerId          String?        @map("customer_id")
+  customerName        String         @map("customer_name")
+  customerPhoneMasked String?        @map("customer_phone_masked")
+  cashierId           String?        @map("cashier_id")
+  cashierName         String         @map("cashier_name")
+  billSubtotalPaise   Int            @map("bill_subtotal_paise")
+  discountAppliedPaise Int           @map("discount_applied_paise")
+  billFinalTotalPaise Int            @map("bill_final_total_paise")
+  dmVerifiedByCashier Boolean        @default(false) @map("dm_verified_by_cashier")
+  idempotencyKey      String         @unique @map("idempotency_key")
+  redeemedAt          DateTime       @default(now()) @map("redeemed_at")
+
+  @@index([campaignId, redeemedAt])
+  @@map("reward_redemptions")
+}
+
+model RewardAuditLog {
+  id         String          @id @default(uuid())
+  eventType  String          @map("event_type")
+  severity   String          @default("info")
+  rewardId   String?         @map("reward_id")
+  reward     RewardCoupon?   @relation(fields: [rewardId], references: [id], onDelete: SetNull)
+  campaignId String?         @map("campaign_id")
+  campaign   RewardCampaign? @relation(fields: [campaignId], references: [id], onDelete: SetNull)
+  actorType  String          @default("system") @map("actor_type")
+  actorId    String?         @map("actor_id")
+  actorName  String?         @map("actor_name")
+  ipHash     String?         @map("ip_hash")
+  details    Json            @default("{}")
+  createdAt  DateTime        @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@index([severity, createdAt])
+  @@map("reward_audit_logs")
 }

@@ -34,7 +34,7 @@ export const Topbar: React.FC<TopbarProps> = ({
   onNavigate,
   onToggleMobileMenu,
 }) => {
-  const { currentUser, switchRole, logout } = useAuthStore()
+  const { currentUser, serverAuthenticated, logout } = useAuthStore()
   const { dbStatus, syncWithCloudDatabase } = usePosStore()
   const [isSyncing, setIsSyncing] = useState(false)
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false)
@@ -260,29 +260,20 @@ export const Topbar: React.FC<TopbarProps> = ({
                 </div>
               </div>
 
-              {/* Fast Role Switcher */}
-              <div className="px-3 py-2 border-b border-[#1E2530]">
-                <div className="text-[10px] font-bold text-[#8B949E] uppercase tracking-wider mb-1.5">
-                  Switch Active Role:
+              {/* Authenticated Session & Role Status (RBAC enforced server-side) */}
+              <div className="px-3 py-2 border-b border-[#1E2530] text-[11px] space-y-1">
+                <div className="text-[10px] font-bold text-[#8B949E] uppercase tracking-wider">
+                  Session Security
                 </div>
-                {(['Admin', 'Cashier 1', 'Cashier 2'] as const).map((role) => (
-                  <button
-                    key={role}
-                    onClick={() => {
-                      switchRole(role)
-                      setIsProfileMenuOpen(false)
-                      toast.info(`Switched terminal role to ${role}`)
-                    }}
-                    className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center justify-between transition cursor-pointer ${
-                      currentUser?.role === role
-                        ? 'bg-[#1D2532] text-[#E5BB59]'
-                        : 'text-slate-300 hover:bg-[#19202B] hover:text-white'
-                    }`}
-                  >
-                    <span>{role}</span>
-                    {currentUser?.role === role && <Check className="h-3.5 w-3.5" />}
-                  </button>
-                ))}
+                <div className="flex items-center justify-between text-slate-300">
+                  <span>Server Verified:</span>
+                  <span className={serverAuthenticated ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
+                    {serverAuthenticated ? 'Active (RBAC)' : 'Offline Mode'}
+                  </span>
+                </div>
+                <p className="text-[10px] text-[#8B949E]">
+                  Sign out to switch between Admin and Cashier accounts.
+                </p>
               </div>
 
               <div className="p-1">

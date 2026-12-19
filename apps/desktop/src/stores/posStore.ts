@@ -172,6 +172,11 @@ export interface Sale {
   customerLoyaltyPoints?: number
   claimedGift?: string
   totalSavings?: number
+  rewardDiscount?: number
+  rewardCode?: string
+  campaignId?: string
+  campaignName?: string
+  rewardDiscountLabel?: string
   returnStatus?: 'None' | 'Partially Returned' | 'Fully Returned'
 }
 
@@ -373,6 +378,16 @@ interface PosState {
     splitDetails?: { cash: number; upi: number; card: number }
     giftAllocated?: string
     notes?: string
+    rewardOverride?: {
+      rewardCode: string
+      campaignId: string
+      campaignName: string
+      discountLabel: string
+      discountAppliedRupees: number
+      grandTotalRupees?: number
+      totalSavingsRupees?: number
+      serverPersisted?: boolean
+    }
   }) => Sale
 
   // Returns & Exchanges actions
@@ -2049,8 +2064,13 @@ export const usePosStore = create<PosState>()(
           return acc + (itemNet * item.product.gstPercent) / 100
         }, 0)
 
-        const calculatedGrandTotal = taxableAmount + taxTotal
-        const grandTotal = settings.roundingEnabled ? Math.round(calculatedGrandTotal) : Number(calculatedGrandTotal.toFixed(2))
+        const rewardDiscount = payment.rewardOverride ? Math.max(0, payment.rewardOverride.discountAppliedRupees) : 0
+        const calculatedGrandTotal = Math.max(0, taxableAmount + taxTotal - rewardDiscount)
+        const roundedFallback = settings.roundingEnabled ? Math.round(calculatedGrandTotal) : Number(calculatedGrandTotal.toFixed(2))
+        const grandTotal =
+          payment.rewardOverride?.grandTotalRupees !== undefined
+            ? payment.rewardOverride.grandTotalRupees
+            : roundedFallback
 
         const invoiceNumber = `${settings.invoicePrefix}${String(state.sales.length + 4329).padStart(6, '0')}`
 
@@ -2092,7 +2112,10 @@ export const usePosStore = create<PosState>()(
           dateStyle: 'medium',
           timeStyle: 'short',
         })
-        const totalSavings = (itemDiscountTotal || 0) + (billDiscount || 0) + (state.voucherDiscountAmount || 0)
+        const totalSavings =
+          payment.rewardOverride?.totalSavingsRupees !== undefined
+            ? payment.rewardOverride.totalSavingsRupees
+            : (itemDiscountTotal || 0) + (billDiscount || 0) + (state.voucherDiscountAmount || 0) + rewardDiscount
 
         const newSale: Sale = {
           id: `sale-${Date.now()}`,
@@ -2119,6 +2142,11 @@ export const usePosStore = create<PosState>()(
           customerVisitsCount: customerVisits,
           customerLoyaltyPoints: customerPoints,
           totalSavings,
+          rewardDiscount: rewardDiscount > 0 ? rewardDiscount : undefined,
+          rewardCode: payment.rewardOverride?.rewardCode,
+          campaignId: payment.rewardOverride?.campaignId,
+          campaignName: payment.rewardOverride?.campaignName,
+          rewardDiscountLabel: payment.rewardOverride?.discountLabel,
           returnStatus: 'None',
         }
 
@@ -2223,19 +2251,21 @@ export const usePosStore = create<PosState>()(
           voucherDiscountAmount: 0,
         })
 
-        // Commit transaction to Neon PostgreSQL backend in background
-        dbService.saveSale(newSale).catch((err) => console.warn('Neon DB sale sync error:', err))
-        for (const p of updatedProducts) {
-          if (activeCart.some((ci) => ci.product.id === p.id)) {
-            dbService.saveProduct(p).catch(console.warn)
+        // Commit transaction to Neon PostgreSQL backend in background (unless already atomically persisted by /api/rewards/pos/redeem)
+        if (!payment.rewardOverride?.serverPersisted) {
+          dbService.saveSale(newSale).catch((err) => console.warn('Neon DB sale sync error:', err))
+          for (const p of updatedProducts) {
+            if (activeCart.some((ci) => ci.product.id === p.id)) {
+              dbService.saveProduct(p).catch(console.warn)
+            }
           }
-        }
-        for (const m of movements) {
-          dbService.recordStockMovement(m).catch(console.warn)
-        }
-        if (selectedCustomer) {
-          const matchedCust = updatedCustomers.find((c) => c.id === selectedCustomer.id)
-          if (matchedCust) dbService.saveCustomer(matchedCust).catch(console.warn)
+          for (const m of movements) {
+            dbService.recordStockMovement(m).catch(console.warn)
+          }
+          if (selectedCustomer) {
+            const matchedCust = updatedCustomers.find((c) => c.id === selectedCustomer.id)
+            if (matchedCust) dbService.saveCustomer(matchedCust).catch(console.warn)
+          }
         }
 
         return newSale

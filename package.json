@@ -13,6 +13,7 @@
     "preview": "npm --prefix apps/desktop run preview",
     "deploy": "vercel --prod",
     "deploy:preview": "vercel",
+    "migrate:rewards": "node scripts/migrate-qr-rewards.mjs",
     "test": "node --experimental-strip-types tests/barcode-system.test.ts"
   },
   "keywords": [
@@ -29,5 +30,8 @@
   "devDependencies": {
     "electron": "^45.3.4",
     "vercel": "^69.5.0"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.2.2"
   }
 }

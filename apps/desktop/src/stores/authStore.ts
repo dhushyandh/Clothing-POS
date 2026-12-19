@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
+import { apiRequest, getAuthToken, setAuthToken } from '../services/api/apiClient'
 
 export interface AuthUser {
   id: string
@@ -12,80 +13,125 @@ export interface AuthUser {
 
 interface AuthState {
   isAuthenticated: boolean
+  serverAuthenticated: boolean
   currentUser: AuthUser | null
-  loginWithCredentials: (email: string, role?: 'Admin' | 'Cashier 1' | 'Cashier 2') => boolean
+  loginWithCredentials: (
+    email: string,
+    role?: 'Admin' | 'Cashier 1' | 'Cashier 2',
+    password?: string
+  ) => Promise<{ success: boolean; error?: string; offline?: boolean }>
   loginWithGoogle: () => Promise<{ success: boolean; error?: string }>
   cancelGoogleLogin: () => Promise<void>
   checkUrlForOAuthCode: () => Promise<boolean>
-  switchRole: (role: 'Admin' | 'Cashier 1' | 'Cashier 2') => void
+  verifyServerSession: () => Promise<boolean>
   logout: () => void
 }
 
-const defaultAdmin: AuthUser = {
-  id: 'usr-admin',
-  name: 'Store Admin',
-  email: 'admin@alanmenswear.com',
-  role: 'Admin',
-  authProvider: 'local',
+function mapServerRole(role?: string | null): 'Admin' | 'Cashier 1' | 'Cashier 2' {
+  const lower = String(role || '').toLowerCase()
+  if (lower.includes('admin')) return 'Admin'
+  if (lower.includes('cashier 2')) return 'Cashier 2'
+  return 'Cashier 1'
 }
 
 export const useAuthStore = create<AuthState>()(
   persist(
     (set, get) => ({
-      isAuthenticated: false, // Application opens after user logs in
+      isAuthenticated: false,
+      serverAuthenticated: false,
       currentUser: null,
 
-      loginWithCredentials: (email, role = 'Admin') => {
-        let name = 'Store Admin'
-        if (role === 'Cashier 1') name = 'Cashier 1 (Terminal A)'
-        if (role === 'Cashier 2') name = 'Cashier 2 (Terminal B)'
-
-        // Derive friendly display name if customized email
-        if (email && !email.includes('admin@') && !email.includes('cashier')) {
-          name = email.split('@')[0].replace(/[._-]/g, ' ')
-          name = name.charAt(0).toUpperCase() + name.slice(1)
+      loginWithCredentials: async (email, role = 'Admin', password = '') => {
+        if (!password || !password.trim()) {
+          return { success: false, error: 'Please enter your staff password or PIN.' }
         }
 
-        const user: AuthUser = {
-          id: `usr-${Date.now()}`,
-          name,
-          email,
-          role,
-          authProvider: 'local',
-        }
+        try {
+          const res = await apiRequest<{
+            success: boolean
+            token?: string
+            user?: any
+            error?: string
+          }>('/api/auth/login', {
+            method: 'POST',
+            body: { email: email.trim(), password },
+            auth: false,
+          })
 
-        set({ isAuthenticated: true, currentUser: user })
-        return true
-      },
+          if (res?.success && res.token && res.user) {
+            setAuthToken(res.token)
+            const user: AuthUser = {
+              id: res.user.id,
+              name: res.user.name,
+              email: res.user.email,
+              role: mapServerRole(res.user.role),
+              authProvider: 'local',
+            }
+            set({ isAuthenticated: true, serverAuthenticated: true, currentUser: user })
+            return { success: true }
+          }
 
-      switchRole: (role) => {
-        const current = get().currentUser
-        let email = current?.email || 'staff@alanmenswear.com'
-        let name = current?.name || 'Staff'
-
-        if (current?.authProvider === 'local') {
-          if (role === 'Admin') {
-            name = 'Store Admin'
-            email = 'admin@alanmenswear.com'
-          } else if (role === 'Cashier 1') {
-            name = 'Cashier 1 (Terminal A)'
-            email = 'cashier1@alanmenswear.com'
-          } else if (role === 'Cashier 2') {
-            name = 'Cashier 2 (Terminal B)'
-            email = 'cashier2@alanmenswear.com'
+          return {
+            success: false,
+            error: res?.error || 'Invalid credentials. Contact Store Admin for your PIN/password.',
+          }
+        } catch {
+          // Only allow offline local billing mode when backend API is genuinely unreachable
+          const fallbackName =
+            role === 'Cashier 1'
+              ? 'Cashier 1 (Offline)'
+              : role === 'Cashier 2'
+              ? 'Cashier 2 (Offline)'
+              : 'Store Admin (Offline)'
+          setAuthToken(null)
+          set({
+            isAuthenticated: true,
+            serverAuthenticated: false,
+            currentUser: {
+              id: `offline-${Date.now()}`,
+              name: fallbackName,
+              email: email.trim(),
+              role,
+              authProvider: 'local',
+            },
+          })
+          return {
+            success: true,
+            offline: true,
           }
         }
+      },
 
-        set({
-          currentUser: {
-            id: current?.id || `usr-${Date.now()}`,
-            name,
-            email,
-            avatar: current?.avatar,
-            role,
-            authProvider: current?.authProvider || 'local',
-          },
-        })
+      verifyServerSession: async () => {
+        const token = getAuthToken()
+        if (!token) {
+          set({ serverAuthenticated: false })
+          return false
+        }
+        try {
+          const res = await apiRequest<{ success: boolean; authenticated?: boolean; user?: any }>(
+            '/api/auth/session',
+            { method: 'GET' }
+          )
+          if (res?.success && res.authenticated && res.user) {
+            set({
+              serverAuthenticated: true,
+              currentUser: {
+                id: res.user.id,
+                name: res.user.name,
+                email: res.user.email || get().currentUser?.email || 'staff@alanmenswear.com',
+                role: mapServerRole(res.user.role),
+                authProvider: get().currentUser?.authProvider || 'local',
+              },
+            })
+            return true
+          }
+          set({ serverAuthenticated: false })
+          return false
+        } catch {
+          set({ serverAuthenticated: false })
+          return false
+        }
       },
 
       loginWithGoogle: async (): Promise<{ success: boolean; error?: string }> => {
@@ -99,15 +145,42 @@ export const useAuthStore = create<AuthState>()(
           try {
             const result = await (window as any).electronAPI.loginWithGoogle()
             if (result && result.success && result.user) {
+              // If Electron returned a Google accessToken, exchange it with server API for an RBAC session token
+              let serverAuthOk = false
+              let authoritativeRole = mapServerRole(result.user.role || 'Admin')
+              if (result.accessToken) {
+                try {
+                  const apiRes = await apiRequest<{ success: boolean; token?: string; user?: any }>(
+                    '/api/auth/google',
+                    {
+                      method: 'POST',
+                      body: { accessToken: result.accessToken },
+                      auth: false,
+                    }
+                  )
+                  if (apiRes?.success && apiRes.token && apiRes.user) {
+                    setAuthToken(apiRes.token)
+                    serverAuthOk = true
+                    authoritativeRole = mapServerRole(apiRes.user.role)
+                  }
+                } catch {
+                  serverAuthOk = false
+                }
+              }
+
               const googleUser: AuthUser = {
                 id: result.user.id,
                 name: result.user.name,
                 email: result.user.email,
                 avatar: result.user.avatar,
-                role: result.user.role || 'Admin',
+                role: authoritativeRole,
                 authProvider: 'google',
               }
-              set({ isAuthenticated: true, currentUser: googleUser })
+              set({
+                isAuthenticated: true,
+                serverAuthenticated: serverAuthOk,
+                currentUser: googleUser,
+              })
               return { success: true }
             }
             return {
@@ -128,7 +201,8 @@ export const useAuthStore = create<AuthState>()(
         if (!googleClientId) {
           return {
             success: false,
-            error: 'Google Web Client ID is not configured (VITE_GOOGLE_CLIENT_ID). Use role login or configure .env.',
+            error:
+              'Google Web Client ID is not configured (VITE_GOOGLE_CLIENT_ID). Use staff email & password login.',
           }
         }
 
@@ -149,32 +223,44 @@ export const useAuthStore = create<AuthState>()(
                   }
                   if (tokenResponse.access_token) {
                     try {
-                      const userRes = await fetch(
-                        'https://www.googleapis.com/oauth2/v3/userinfo',
-                        {
-                          headers: {
-                            Authorization: `Bearer ${tokenResponse.access_token}`,
-                          },
-                        }
-                      )
-                      const profile = await userRes.json()
-                      if (profile.email) {
+                      // Verify token on our backend API and mint signed RBAC session token
+                      const apiRes = await apiRequest<{
+                        success: boolean
+                        token?: string
+                        user?: any
+                        error?: string
+                      }>('/api/auth/google', {
+                        method: 'POST',
+                        body: { accessToken: tokenResponse.access_token },
+                        auth: false,
+                      })
+                      if (apiRes?.success && apiRes.token && apiRes.user) {
+                        setAuthToken(apiRes.token)
                         const user: AuthUser = {
-                          id: profile.sub,
-                          name: profile.name || profile.email.split('@')[0],
-                          email: profile.email,
-                          avatar: profile.picture,
-                          role: 'Admin',
+                          id: apiRes.user.id,
+                          name: apiRes.user.name,
+                          email: apiRes.user.email,
+                          avatar: apiRes.user.avatar,
+                          role: mapServerRole(apiRes.user.role),
                           authProvider: 'google',
                         }
-                        set({ isAuthenticated: true, currentUser: user })
+                        set({
+                          isAuthenticated: true,
+                          serverAuthenticated: true,
+                          currentUser: user,
+                        })
                         resolve({ success: true })
                         return
                       }
+                      resolve({
+                        success: false,
+                        error: apiRes?.error || 'Backend Google authentication rejected.',
+                      })
+                      return
                     } catch (e: any) {
                       resolve({
                         success: false,
-                        error: e.message || 'Failed to fetch Google profile',
+                        error: e.message || 'Failed to verify Google login with server',
                       })
                       return
                     }
@@ -198,8 +284,8 @@ export const useAuthStore = create<AuthState>()(
             }
           }
 
-          // 3. Fallback: Full page redirect to Google OAuth URL (matching registered http://localhost:5173)
-          const redirectUri = 'http://localhost:5173'
+          // 3. Fallback: Full page redirect
+          const redirectUri = window.location.origin
           const authUrl =
             'https://accounts.google.com/o/oauth2/v2/auth?' +
             new URLSearchParams({
@@ -234,7 +320,6 @@ export const useAuthStore = create<AuthState>()(
         const code = params.get('code')
         if (!code) return false
 
-        // Clear query parameters from address bar to prevent repeated exchanges
         window.history.replaceState({}, document.title, window.location.pathname)
 
         const isElectron =
@@ -247,12 +332,13 @@ export const useAuthStore = create<AuthState>()(
             if (result && result.success && result.user) {
               set({
                 isAuthenticated: true,
+                serverAuthenticated: false,
                 currentUser: {
                   id: result.user.id,
                   name: result.user.name,
                   email: result.user.email,
                   avatar: result.user.avatar,
-                  role: result.user.role || 'Admin',
+                  role: mapServerRole(result.user.role || 'Admin'),
                   authProvider: 'google',
                 },
               })
@@ -266,14 +352,18 @@ export const useAuthStore = create<AuthState>()(
       },
 
       logout: () => {
-        set({ isAuthenticated: false, currentUser: null })
+        setAuthToken(null)
+        set({ isAuthenticated: false, serverAuthenticated: false, currentUser: null })
       },
     }),
     {
-      name: 'sis-qube-auth-storage-v2',
+      name: 'alan-auth-storage-v3',
       onRehydrateStorage: () => (state) => {
         if (state?.currentUser?.email?.includes('sisqube.com')) {
           state.currentUser.email = state.currentUser.email.replace('sisqube.com', 'alanmenswear.com')
+        }
+        if (state && !getAuthToken()) {
+          state.serverAuthenticated = false
         }
       },
     }

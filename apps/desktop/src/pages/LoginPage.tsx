@@ -22,21 +22,30 @@ export const LoginPage: React.FC = () => {
   const { loginWithCredentials, loginWithGoogle, cancelGoogleLogin } = useAuthStore()
 
   const [email, setEmail] = useState('admin@alanmenswear.com')
-  const [password, setPassword] = useState('••••••••')
+  const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [selectedRole, setSelectedRole] = useState<'Admin' | 'Cashier 1' | 'Cashier 2'>('Admin')
   const [isLoading, setIsLoading] = useState(false)
   const [isGoogleWaiting, setIsGoogleWaiting] = useState(false)
   const [rememberMe, setRememberMe] = useState(true)
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setIsLoading(true)
-    setTimeout(() => {
-      loginWithCredentials(email, selectedRole)
-      toast.success(`Signed in as ${selectedRole}`)
+    try {
+      const res = await loginWithCredentials(email, selectedRole, password)
+      if (res.success) {
+        if (res.offline) {
+          toast.warning(`Signed in as ${selectedRole} in Offline Mode (server unavailable)`)
+        } else {
+          toast.success(`Signed in securely as ${selectedRole}`)
+        }
+      } else {
+        toast.error(res.error || 'Authentication failed')
+      }
+    } finally {
       setIsLoading(false)
-    }, 400)
+    }
   }
 
   const handleGoogleSignIn = async () => {
@@ -64,7 +73,6 @@ export const LoginPage: React.FC = () => {
   const selectDemoAccount = (role: 'Admin' | 'Cashier 1' | 'Cashier 2', mail: string) => {
     setSelectedRole(role)
     setEmail(mail)
-    setPassword('demo1234')
   }
 
   return (
