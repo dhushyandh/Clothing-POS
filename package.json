@@ -1,0 +1,33 @@
+{
+  "name": "alan-clothing-pos-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm --prefix apps/desktop run dev",
+    "build": "npm --prefix apps/desktop run build",
+    "dist": "npm --prefix apps/desktop run dist",
+    "preview": "npm --prefix apps/desktop run preview",
+    "deploy": "vercel --prod",
+    "deploy:preview": "vercel",
+    "test": "node --experimental-strip-types tests/barcode-system.test.ts"
+  },
+  "keywords": [
+    "pos",
+    "retail",
+    "electron",
+    "react",
+    "typescript",
+    "barcode",
+    "alan-clothing"
+  ],
+  "author": "Alan Clothing",
+  "license": "ISC",
+  "devDependencies": {
+    "electron": "^45.3.4",
+    "vercel": "^69.5.0"
+  }
+}

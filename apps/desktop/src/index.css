@@ -1,0 +1,308 @@
+@import "tailwindcss";
+
+:root {
+  --sidebar-bg: #161210;
+  --header-bg: #181412;
+  --brand-green: #241D18;
+  --brand-emerald: #161210;
+  --brand-gold: #C89B62;
+  --brand-gold-light: #E8C99B;
+  --brand-gold-soft: #F3D9B1;
+  --page-bg: #F6F2EC;
+  --card-bg: #FFFFFF;
+  --text-primary: #1A1411;
+  --text-secondary: #6E655D;
+  --border-color: #EAE2D6;
+  --success: #16834A;
+  --warning: #D99A22;
+  --danger: #C73535;
+
+  /* Alan Clothing Warm Espresso, Champagne Gold & Linen Boutique Palette */
+  --sidebar-gradient: linear-gradient(180deg, #161210 0%, #211A16 55%, #14100E 100%);
+  --gold-accent-gradient: linear-gradient(135deg, #F3D9B1 0%, #D2A770 50%, #B48349 100%);
+  --emerald-button-gradient: linear-gradient(135deg, #28201B 0%, #161210 100%);
+  --emerald-button-hover: linear-gradient(135deg, #352B24 0%, #1F1915 100%);
+  --premium-dark-card: linear-gradient(135deg, #161210 0%, #2B211B 100%);
+  --page-bg-gradient: linear-gradient(180deg, #FAF7F2 0%, #F4EFE7 100%);
+}
+
+* {
+  border-color: #EAE2D6;
+}
+
+body {
+  margin: 0;
+  padding: 0;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background-color: #F6F2EC;
+  background-image: var(--page-bg-gradient);
+  color: #1A1411;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow-x: hidden;
+  user-select: none;
+}
+
+/* Custom Luxury Scrollbars */
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+  transition: background 0.2s ease;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #12833C;
+}
+
+.num-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Gradients */
+.bg-sidebar-gradient {
+  background: var(--sidebar-gradient);
+}
+
+.bg-gold-gradient {
+  background: var(--gold-accent-gradient);
+}
+
+.bg-emerald-gradient {
+  background: var(--emerald-button-gradient);
+}
+
+.bg-emerald-gradient:hover {
+  background: var(--emerald-button-hover);
+}
+
+.bg-dark-card-gradient {
+  background: var(--premium-dark-card);
+}
+
+/* Luxury Glows */
+.gold-glow {
+  box-shadow: 0 4px 20px -2px rgba(201, 164, 90, 0.35);
+}
+
+.gold-glow-lg {
+  box-shadow: 0 8px 30px -4px rgba(201, 164, 90, 0.45);
+}
+
+.emerald-glow {
+  box-shadow: 0 4px 20px -2px rgba(18, 131, 60, 0.35);
+}
+
+/* Input Focus Glow */
+.input-focus-glow:focus {
+  outline: none;
+  border-color: #12833C;
+  box-shadow: 0 0 0 3px rgba(18, 131, 60, 0.15);
+}
+
+/* Card hover and focus styles */
+.pos-card {
+  background: #FFFFFF;
+  border: 1px solid #EAE2D6;
+  border-radius: 16px;
+  box-shadow: 0 2px 8px rgba(34, 24, 16, 0.03), 0 1px 2px rgba(34, 24, 16, 0.02);
+  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+.pos-card-hover:hover {
+  transform: translateY(-2.5px);
+  border-color: #D7C6B1;
+  box-shadow: 0 12px 28px -6px rgba(34, 24, 16, 0.08), 0 4px 10px -4px rgba(34, 24, 16, 0.04);
+}
+
+/* Shimmer Loading Animations */
+@keyframes shimmerSweep {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.shimmer-surface {
+  background: linear-gradient(
+    90deg,
+    #E9ECEF 0%,
+    #F8F9FA 50%,
+    #E9ECEF 100%
+  );
+  background-size: 200% 100%;
+  animation: shimmerSweep 1.8s ease-in-out infinite;
+}
+
+/* Luxury Metallic Shimmer Text Effect */
+@keyframes shimmerText {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.shimmer-text-gold {
+  background: linear-gradient(
+    90deg,
+    #C9A45A 0%,
+    #F5DE9B 25%,
+    #FFFFFF 50%,
+    #E5BB59 75%,
+    #C9A45A 100%
+  );
+  background-size: 200% auto;
+  color: transparent;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: shimmerText 2.8s linear infinite;
+  display: inline-block;
+}
+
+.shimmer-text-emerald {
+  background: linear-gradient(
+    90deg,
+    #12833C 0%,
+    #4ADE80 25%,
+    #FFFFFF 50%,
+    #22C55E 75%,
+    #12833C 100%
+  );
+  background-size: 200% auto;
+  color: transparent;
+  -webkit-background-clip: text;
+  background-clip: text;
+  animation: shimmerText 3s linear infinite;
+  display: inline-block;
+}
+
+/* Subtle Shimmer Badge Sweep */
+@keyframes shimmerBadgeSweep {
+  0% {
+    transform: translateX(-150%) skewX(-20deg);
+  }
+  40%, 100% {
+    transform: translateX(250%) skewX(-20deg);
+  }
+}
+
+.shimmer-badge {
+  position: relative;
+  overflow: hidden;
+}
+
+.shimmer-badge::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 60%;
+  height: 100%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.45) 50%,
+    transparent 100%
+  );
+  animation: shimmerBadgeSweep 3s infinite ease-in-out;
+  pointer-events: none;
+}
+
+/* Blinking Cursor for Typing Effect */
+@keyframes cursorBlink {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0;
+  }
+}
+
+.animate-cursor-blink {
+  animation: cursorBlink 0.8s infinite;
+}
+
+/* Subtle Light Sweep for Gold and Logo */
+@keyframes lightSweep {
+  0% {
+    transform: translateX(-100%) rotate(45deg);
+  }
+  100% {
+    transform: translateX(200%) rotate(45deg);
+  }
+}
+
+.animate-light-sweep {
+  animation: lightSweep 2.5s infinite;
+}
+
+/* Floating animation for illustrations */
+@keyframes floatSubtle {
+  0%, 100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+.animate-float {
+  animation: floatSubtle 4s ease-in-out infinite;
+}
+
+/* Pulse Glow for Live Status */
+@keyframes pulseDot {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.5;
+    transform: scale(0.85);
+  }
+}
+
+.animate-pulse-dot {
+  animation: pulseDot 2s ease-in-out infinite;
+}
+
+/* Page entrance animations */
+@keyframes entranceFadeUp {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-entrance {
+  animation: entranceFadeUp 0.35s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Respect user's reduced motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .pos-card-hover:hover {
+    transform: none !important;
+  }
+}
