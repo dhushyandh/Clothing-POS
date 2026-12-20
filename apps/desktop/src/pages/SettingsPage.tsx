@@ -892,6 +892,17 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onTestPrint }) => {
               </div>
 
               <div className="space-y-1 md:col-span-2">
+                <label className="font-bold text-slate-700">Store UPI ID (for Dynamic Bill Payment QR)</label>
+                <input
+                  type="text"
+                  value={storeForm.upiId || ''}
+                  onChange={(e) => setStoreForm({ ...storeForm, upiId: e.target.value })}
+                  placeholder="e.g. alanmenswear@okaxis (used to auto-generate bill-amount UPI QR at checkout)"
+                  className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-xs text-[#17212B] outline-none focus:bg-white focus:border-[#12833C] transition"
+                />
+              </div>
+
+              <div className="space-y-1 md:col-span-2">
                 <label className="font-bold text-slate-700">Full Store Address</label>
                 <input
                   type="text"

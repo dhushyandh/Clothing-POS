@@ -29,27 +29,33 @@ async function runMigration() {
     process.exit(1)
   }
 
-  const sqlPath = path.resolve(process.cwd(), 'migrations/001_qr_rewards_system.sql')
-  const sqlContent = fs.readFileSync(sqlPath, 'utf8')
+  const migrationsDir = path.resolve(process.cwd(), 'migrations')
+  const migrationFiles = fs
+    .readdirSync(migrationsDir)
+    .filter((f) => f.endsWith('.sql'))
+    .sort()
+
   const sql = neon(dbUrl)
 
-  console.log('Running migration 001_qr_rewards_system.sql against Neon PostgreSQL...')
+  for (const fileName of migrationFiles) {
+    const sqlContent = fs.readFileSync(path.join(migrationsDir, fileName), 'utf8')
+    console.log(`Running migration ${fileName} against Neon PostgreSQL...`)
 
-  // Execute statements individually over Neon HTTP driver (stripping BEGIN/COMMIT wrappers)
-  const cleaned = sqlContent
-    .replace(/^--.*$/gm, '')
-    .replace(/\bBEGIN\s*;/gi, '')
-    .replace(/\bCOMMIT\s*;/gi, '')
+    const cleaned = sqlContent
+      .replace(/^--.*$/gm, '')
+      .replace(/\bBEGIN\s*;/gi, '')
+      .replace(/\bCOMMIT\s*;/gi, '')
 
-  const statements = cleaned
-    .split(/;\s*\r?\n/)
-    .map((s) => s.trim())
-    .filter(Boolean)
+    const statements = cleaned
+      .split(/;\s*\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean)
 
-  for (const stmt of statements) {
-    await sql.query(stmt)
+    for (const stmt of statements) {
+      await sql.query(stmt)
+    }
+    console.log(`✓ Executed ${statements.length} DDL statements from ${fileName}.`)
   }
-  console.log(`✓ Executed ${statements.length} DDL statements cleanly.`)
 
   // Ensure staff records have initial salted scrypt password/PIN hashes if unset
   const defaultAdminPass = process.env.ALAN_DEFAULT_ADMIN_PASSWORD || 'alan2026'

@@ -17,6 +17,7 @@ import { ReportsPage } from './pages/ReportsPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { LoginPage } from './pages/LoginPage'
 import { PublicRewardPage } from './pages/PublicRewardPage'
+import { PublicPromoPage } from './pages/PublicPromoPage'
 import { ReceiptPreviewModal } from './components/modals/ReceiptPreviewModal'
 import { QuickSearchDialog } from './components/modals/QuickSearchDialog'
 import { VendorDuesModal } from './components/modals/VendorDuesModal'
@@ -37,6 +38,15 @@ export default function App() {
     return qp ? qp.trim() : null
   }, [])
 
+  const publicPromoSlug = React.useMemo(() => {
+    if (typeof window === 'undefined') return null
+    const match = window.location.pathname.match(/^\/promo\/([^/]+)\/?$/)
+    if (match?.[1]) return decodeURIComponent(match[1])
+    const params = new URLSearchParams(window.location.search)
+    const qp = params.get('promo')
+    return qp ? qp.trim() : null
+  }, [])
+
   const { isAuthenticated, currentUser, checkUrlForOAuthCode } = useAuthStore()
   const { setCurrentCashier, staff, settings, syncWithCloudDatabase } = usePosStore()
   const [showSplash, setShowSplash] = useState(true)
@@ -44,7 +54,7 @@ export default function App() {
 
   // Automatically hydrate all live store data from Neon PostgreSQL cloud database on startup (skip on public reward pass)
   useEffect(() => {
-    if (publicRewardToken) return
+    if (publicRewardToken || publicPromoSlug) return
     syncWithCloudDatabase()
       .then((res) => {
         if (res.success) {
@@ -142,9 +152,12 @@ export default function App() {
     }
   }
 
-  // 0. Public mobile-friendly customer reward pass (no POS auth or splash required)
+  // 0. Public mobile-friendly customer reward / influencer promo pass (no POS auth or splash required)
   if (publicRewardToken) {
     return <PublicRewardPage claimToken={publicRewardToken} />
+  }
+  if (publicPromoSlug) {
+    return <PublicPromoPage slug={publicPromoSlug} />
   }
 
   // 1. Show Branded Splash Screen on First Load

@@ -1,4 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react'
+import QRCode from 'qrcode'
 import {
   Search,
   Barcode,
@@ -92,6 +93,7 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
     removeClaimedGift,
     claimVoucherDiscount,
     clearVoucherDiscount,
+    updateSettings,
   } = usePosStore()
 
   const { serverAuthenticated } = useAuthStore()
@@ -152,6 +154,8 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
   const [dmVerifiedByCashier, setDmVerifiedByCashier] = useState(false)
   const [isProcessingPayment, setIsProcessingPayment] = useState(false)
   const [redeemIdempotencyKey, setRedeemIdempotencyKey] = useState<string>('')
+  const [upiQrDataUrl, setUpiQrDataUrl] = useState<string>('')
+  const [inlineUpiId, setInlineUpiId] = useState<string>('')
 
   const barcodeInputRef = useRef<HTMLInputElement>(null)
 
@@ -242,6 +246,27 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
   const totalItemsCount = activeCart.length
   const totalQuantityCount = activeCart.reduce((sum, item) => sum + item.qty, 0)
   const totalSavings = itemDiscountTotal + billDiscountAmount + voucherDiscountAmount + rewardDiscountAmount
+
+  // Generate dynamic UPI QR with exact bill amount when UPI payment is selected
+  useEffect(() => {
+    const activeUpi = (settings.upiId || '').trim()
+    const amountDue =
+      paymentMethod === 'UPI'
+        ? grandTotal
+        : paymentMethod === 'Split' && splitDetails.upi > 0
+        ? splitDetails.upi
+        : 0
+
+    if (!isPaymentModalOpen || !activeUpi || amountDue <= 0) {
+      setUpiQrDataUrl('')
+      return
+    }
+
+    const upiUri = `upi://pay?pa=${encodeURIComponent(activeUpi)}&pn=${encodeURIComponent('ALAN')}&am=${amountDue.toFixed(2)}&cu=INR&tn=${encodeURIComponent(`ALAN Bill`)}`
+    QRCode.toDataURL(upiUri, { width: 180, margin: 1, errorCorrectionLevel: 'M' })
+      .then((url) => setUpiQrDataUrl(url))
+      .catch(() => setUpiQrDataUrl(''))
+  }, [isPaymentModalOpen, paymentMethod, grandTotal, splitDetails.upi, settings.upiId])
 
   // Revalidate reserved QR reward whenever cart, discounts, or customer change
   useEffect(() => {
@@ -1906,6 +1931,60 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
                   ))}
                 </div>
               </div>
+
+              {/* Dynamic Bill Amount UPI QR Box */}
+              {(paymentMethod === 'UPI' || (paymentMethod === 'Split' && splitDetails.upi > 0)) && (
+                <div className="p-3 rounded-2xl bg-[#FAF6EE] border border-[#C89B62]/50 flex items-center gap-3.5 text-xs">
+                  {settings.upiId ? (
+                    <>
+                      {upiQrDataUrl ? (
+                        <img
+                          src={upiQrDataUrl}
+                          alt="Bill Amount UPI QR"
+                          className="w-24 h-24 rounded-xl bg-white p-1 border border-slate-200 shrink-0"
+                        />
+                      ) : null}
+                      <div className="space-y-1 min-w-0">
+                        <div className="font-extrabold text-[#161210]">
+                          Scan to Pay Exact Bill Amount
+                        </div>
+                        <div className="text-base font-black font-mono text-[#12833C]">
+                          ₹{(paymentMethod === 'Split' ? splitDetails.upi : grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-600 truncate">
+                          UPI: {settings.upiId}
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <div className="w-full space-y-2">
+                      <div className="font-bold text-[#161210]">
+                        Set Store UPI ID once to auto-generate bill QR:
+                      </div>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={inlineUpiId}
+                          onChange={(e) => setInlineUpiId(e.target.value)}
+                          placeholder="e.g. alan@okaxis"
+                          className="flex-1 px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-mono text-xs outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (!inlineUpiId.trim()) return
+                            updateSettings({ upiId: inlineUpiId.trim() })
+                            toast.success('Store UPI ID saved')
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-[#161210] text-[#E8C99B] font-bold cursor-pointer"
+                        >
+                          Save
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* WhatsApp Receipt Toggle */}
               <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between text-xs">

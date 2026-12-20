@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import QRCode from 'qrcode'
 import {
   Activity,
   AlertTriangle,
@@ -33,7 +34,7 @@ import { rewardsApi } from '../services/api/apiClient'
 import { useAuthStore } from '../stores/authStore'
 import { usePosStore } from '../stores/posStore'
 
-type TabId = 'overview' | 'campaigns' | 'rewards' | 'redemptions' | 'audit' | 'analytics'
+type TabId = 'overview' | 'influencers' | 'campaigns' | 'rewards' | 'redemptions' | 'audit' | 'analytics'
 
 interface GeneratedRewardBundle {
   id: string
@@ -169,6 +170,79 @@ async function downloadAlanRewardCardPng(item: GeneratedRewardBundle) {
   link.click()
 }
 
+async function downloadInfluencerPosterPng(inf: {
+  name: string
+  instagramHandle: string
+  promoUrl: string
+  promoSlug: string
+  discountPercent: number
+}) {
+  const canvas = document.createElement('canvas')
+  canvas.width = 720
+  canvas.height = 960
+  const ctx = canvas.getContext('2d')
+  if (!ctx) return
+
+  ctx.fillStyle = '#0B0908'
+  ctx.fillRect(0, 0, canvas.width, canvas.height)
+
+  ctx.strokeStyle = '#C89B62'
+  ctx.lineWidth = 5
+  ctx.strokeRect(28, 28, canvas.width - 56, canvas.height - 56)
+
+  try {
+    const img = new Image()
+    img.src = alanLogoWhite
+    await new Promise<void>((r) => {
+      img.onload = () => r()
+      img.onerror = () => r()
+    })
+    if (img.naturalWidth > 0) {
+      ctx.drawImage(img, 300, 62, 120, 120)
+    }
+  } catch {
+    // ignore
+  }
+
+  ctx.textAlign = 'center'
+  ctx.fillStyle = '#C89B62'
+  ctx.font = 'bold 20px sans-serif'
+  ctx.fillText('ALAN EXCLUSIVE REEL OFFER', 360, 224)
+
+  ctx.fillStyle = '#FFFFFF'
+  ctx.font = 'bold 54px sans-serif'
+  ctx.fillText(`${inf.discountPercent}% OFF`, 360, 294)
+
+  ctx.fillStyle = '#E8C99B'
+  ctx.font = 'bold 24px sans-serif'
+  ctx.fillText(`${inf.name} ${inf.instagramHandle ? `(${inf.instagramHandle})` : ''}`, 360, 342)
+
+  // Draw crisp white QR block in center
+  const qrUrl = await QRCode.toDataURL(inf.promoUrl, { width: 380, margin: 2 })
+  const qrImg = new Image()
+  qrImg.src = qrUrl
+  await new Promise<void>((r) => {
+    qrImg.onload = () => r()
+    qrImg.onerror = () => r()
+  })
+  ctx.fillStyle = '#FFFFFF'
+  ctx.fillRect(160, 386, 400, 400)
+  ctx.drawImage(qrImg, 170, 396, 380, 380)
+
+  ctx.fillStyle = '#FFFFFF'
+  ctx.font = 'bold 22px sans-serif'
+  ctx.fillText('Scan to Claim Your ALAN Pass', 360, 842)
+
+  ctx.fillStyle = '#9CA3AF'
+  ctx.font = '16px sans-serif'
+  ctx.fillText('Single-use per mobile number • Valid In-Store at ALAN', 360, 878)
+
+  const a = document.createElement('a')
+  a.download = `${inf.promoSlug}-ALAN-Reel-QR.png`
+  a.href = canvas.toDataURL('image/png')
+  a.click()
+}
+
 export const QrRewardsPage: React.FC = () => {
   const { currentUser, serverAuthenticated } = useAuthStore()
   const { products, categories, customers } = usePosStore()
@@ -182,9 +256,18 @@ export const QrRewardsPage: React.FC = () => {
   const [campaignPerf, setCampaignPerf] = useState<any[]>([])
   const [influencerPerf, setInfluencerPerf] = useState<any[]>([])
   const [campaigns, setCampaigns] = useState<any[]>([])
+  const [influencers, setInfluencers] = useState<any[]>([])
+  const [infQrThumbs, setInfQrThumbs] = useState<Record<string, string>>({})
   const [rewards, setRewards] = useState<any[]>([])
   const [redemptions, setRedemptions] = useState<any[]>([])
   const [auditLogs, setAuditLogs] = useState<any[]>([])
+  const [showAdvancedCampaign, setShowAdvancedCampaign] = useState(false)
+  const [infForm, setInfForm] = useState({
+    name: '',
+    instagramHandle: '',
+    discountPercent: 10,
+    maxRewards: 50,
+  })
 
   // Filters
   const [rewardCampaignFilter, setRewardCampaignFilter] = useState('')
@@ -264,7 +347,7 @@ export const QrRewardsPage: React.FC = () => {
     }
     setLoading(true)
     try {
-      const [dashRes, campRes, rwRes, rdmRes] = await Promise.all([
+      const [dashRes, campRes, rwRes, rdmRes, infRes] = await Promise.all([
         rewardsApi.getDashboard({
           campaignId: analyticsCampaignFilter || undefined,
           fromDate: analyticsFromDate || undefined,
@@ -279,6 +362,7 @@ export const QrRewardsPage: React.FC = () => {
         rewardsApi.listRedemptions({
           search: redemptionSearch || undefined,
         }),
+        rewardsApi.listInfluencers(),
       ])
 
       if (dashRes?.success) {
@@ -288,6 +372,19 @@ export const QrRewardsPage: React.FC = () => {
       }
       if (campRes?.success) {
         setCampaigns(campRes.campaigns || [])
+      }
+      if (infRes?.success) {
+        const list = infRes.influencers || []
+        setInfluencers(list)
+        const qrMap: Record<string, string> = {}
+        for (const item of list) {
+          try {
+            qrMap[item.id] = await QRCode.toDataURL(item.promoUrl, { width: 140, margin: 1 })
+          } catch {
+            // ignore
+          }
+        }
+        setInfQrThumbs(qrMap)
       }
       if (rwRes?.success) {
         setRewards(rwRes.rewards || [])
@@ -328,6 +425,7 @@ export const QrRewardsPage: React.FC = () => {
 
   const openCreateCampaign = () => {
     setEditingCampaign(null)
+    setShowAdvancedCampaign(false)
     setCampForm({
       name: '',
       description: '',
@@ -622,6 +720,40 @@ export const QrRewardsPage: React.FC = () => {
     URL.revokeObjectURL(url)
   }
 
+  const handleAddInfluencer = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!infForm.name.trim() || submitting) return
+    setSubmitting(true)
+    try {
+      const res = await rewardsApi.createInfluencer({
+        name: infForm.name.trim(),
+        instagramHandle: infForm.instagramHandle.trim() || undefined,
+        discountPercent: Math.min(100, Math.max(1, Number(infForm.discountPercent || 10))),
+        maxRewards: Math.max(1, Number(infForm.maxRewards || 50)),
+      })
+      if (res?.success) {
+        toast.success(`Added ${infForm.name.trim()} & generated Reel Promo QR`)
+        setInfForm({ name: '', instagramHandle: '', discountPercent: 10, maxRewards: 50 })
+        await loadAllData()
+      } else {
+        toast.error(res?.error || 'Failed to add influencer')
+      }
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleToggleInfluencerStatus = async (inf: any) => {
+    const nextStatus = inf.status === 'active' ? 'paused' : 'active'
+    const res = await rewardsApi.updateInfluencer(inf.id, { status: nextStatus })
+    if (res?.success) {
+      toast.success(`${inf.name} promo is now ${nextStatus}`)
+      await loadAllData()
+    } else {
+      toast.error(res?.error || 'Failed to update status')
+    }
+  }
+
   const copyToClipboard = (text: string, label: string) => {
     navigator.clipboard.writeText(text)
     toast.success(`${label} copied to clipboard`)
@@ -792,6 +924,7 @@ export const QrRewardsPage: React.FC = () => {
         {(
           [
             { id: 'overview', label: 'Overview', icon: Sparkles },
+            { id: 'influencers', label: 'Influencers & Reel QR', icon: UserPlus },
             { id: 'campaigns', label: 'Campaigns', icon: Share2 },
             { id: 'rewards', label: 'Rewards & Winners', icon: Ticket },
             { id: 'redemptions', label: 'Redemption History', icon: CheckCircle2 },
@@ -932,6 +1065,174 @@ export const QrRewardsPage: React.FC = () => {
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* TAB 2A: SIMPLE INFLUENCERS & REEL QR */}
+      {activeTab === 'influencers' && (
+        <div className="space-y-5">
+          {isAdmin && (
+            <form
+              onSubmit={handleAddInfluencer}
+              className="bg-white border border-slate-200 rounded-2xl p-5 shadow-xs space-y-4 text-xs"
+            >
+              <div>
+                <h3 className="text-sm font-extrabold text-[#111827]">
+                  Quick Add Influencer & Reel QR (Simple 3-Step Setup)
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Creates a trackable Reel Promo QR automatically. Followers enter only Name + Mobile (1 pass per mobile) to get their live store QR.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 items-end">
+                <div>
+                  <label className="font-bold text-slate-700 block mb-1">Influencer Name *</label>
+                  <input
+                    required
+                    value={infForm.name}
+                    onChange={(e) => setInfForm({ ...infForm, name: e.target.value })}
+                    placeholder="e.g. Rahul Style"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-700 block mb-1">Instagram Handle</label>
+                  <input
+                    value={infForm.instagramHandle}
+                    onChange={(e) => setInfForm({ ...infForm, instagramHandle: e.target.value })}
+                    placeholder="@rahul_style (optional)"
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-700 block mb-1">Discount % (1–100) *</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    required
+                    value={infForm.discountPercent}
+                    onChange={(e) => setInfForm({ ...infForm, discountPercent: Number(e.target.value) })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="font-bold text-slate-700 block mb-1">Max Passes Cap</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={5000}
+                    value={infForm.maxRewards}
+                    onChange={(e) => setInfForm({ ...infForm, maxRewards: Number(e.target.value) })}
+                    className="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="py-2.5 px-4 rounded-xl bg-[#111827] hover:bg-[#1F2937] text-[#E8C99B] font-bold cursor-pointer disabled:opacity-50 inline-flex items-center justify-center gap-1.5"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{submitting ? 'Adding...' : 'Add & Get QR'}</span>
+                </button>
+              </div>
+            </form>
+          )}
+
+          {influencers.length === 0 ? (
+            <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center text-xs text-slate-500">
+              No influencers added yet. Add an influencer above in 10 seconds to get their Reel QR code!
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {influencers.map((inf) => (
+                <div
+                  key={inf.id}
+                  className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4 shadow-xs"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h4 className="text-base font-extrabold text-[#111827]">{inf.name}</h4>
+                      <div className="text-xs text-slate-500">
+                        {inf.instagramHandle || 'Direct Partner'} •{' '}
+                        <span className="font-bold text-[#8A652F]">{inf.discountPercent}% OFF</span>
+                      </div>
+                    </div>
+                    <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${getStatusPill(inf.status)}`}>
+                      {inf.status}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center gap-4 bg-slate-50 border border-slate-100 rounded-xl p-3">
+                    {infQrThumbs[inf.id] ? (
+                      <img
+                        src={infQrThumbs[inf.id]}
+                        alt={`${inf.name} Reel QR`}
+                        className="w-24 h-24 rounded-lg border border-slate-200 bg-white p-1 shrink-0"
+                      />
+                    ) : null}
+                    <div className="space-y-1.5 text-xs min-w-0 flex-1">
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Claimed:</span>
+                        <span className="font-mono font-bold text-slate-900">
+                          {inf.issuedCount} / {inf.maxRewards}
+                        </span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Redeemed:</span>
+                        <span className="font-mono font-bold text-emerald-700">{inf.redeemedCount}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-500">Revenue:</span>
+                        <span className="font-mono font-bold text-[#111827]">
+                          {formatCurrency(inf.revenueRupees)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2 text-xs">
+                    <button
+                      type="button"
+                      onClick={() => downloadInfluencerPosterPng(inf)}
+                      className="flex-1 py-2 px-3 rounded-xl bg-[#111827] hover:bg-[#1F2937] text-[#E8C99B] font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Reel QR Poster
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => copyToClipboard(inf.promoUrl, 'Influencer Reel Link')}
+                      className="py-2 px-3 rounded-xl border border-slate-200 hover:bg-slate-50 font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer"
+                    >
+                      <Copy className="w-3.5 h-3.5" />
+                      Copy Link
+                    </button>
+                  </div>
+
+                  {isAdmin && (
+                    <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => handleOpenGenerateModal(inf.campaignId)}
+                        className="font-bold text-[#8A652F] hover:underline cursor-pointer"
+                      >
+                        + Issue Manual Winner Pass
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleInfluencerStatus(inf)}
+                        className="font-semibold text-slate-500 hover:text-slate-800 cursor-pointer"
+                      >
+                        {inf.status === 'active' ? 'Pause Offer' : 'Resume Offer'}
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
@@ -1575,52 +1876,8 @@ export const QrRewardsPage: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">Instagram Reel URL</label>
-                  <input
-                    value={campForm.instagramReelUrl}
-                    onChange={(e) => setCampForm({ ...campForm, instagramReelUrl: e.target.value })}
-                    placeholder="https://instagram.com/reel/..."
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                  />
-                </div>
-
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Campaign Banner Image URL</label>
-                  <input
-                    value={campForm.bannerUrl}
-                    onChange={(e) => setCampForm({ ...campForm, bannerUrl: e.target.value })}
-                    placeholder="https://..."
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                  />
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label className="font-bold text-slate-700 block mb-1">Description</label>
-                  <textarea
-                    rows={2}
-                    value={campForm.description}
-                    onChange={(e) => setCampForm({ ...campForm, description: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                  />
-                </div>
-
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Discount Type</label>
-                  <select
-                    value={campForm.discountType}
-                    onChange={(e) =>
-                      setCampForm({ ...campForm, discountType: e.target.value as 'percentage' | 'fixed' })
-                    }
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                  >
-                    <option value="percentage">Percentage (%)</option>
-                    <option value="fixed">Fixed Amount (₹)</option>
-                  </select>
-                </div>
-
-                <div>
                   <label className="font-bold text-slate-700 block mb-1">
-                    Discount Value ({campForm.discountType === 'percentage' ? '%' : '₹'})
+                    Discount Value ({campForm.discountType === 'percentage' ? '1–100%' : '₹'})
                   </label>
                   <input
                     type="number"
@@ -1635,41 +1892,7 @@ export const QrRewardsPage: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">Max Discount Cap (₹ optional)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={campForm.maxDiscountRupees}
-                    onChange={(e) => setCampForm({ ...campForm, maxDiscountRupees: e.target.value })}
-                    placeholder="No cap"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono"
-                  />
-                </div>
-
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Min Purchase Amount (₹)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={campForm.minPurchaseRupees}
-                    onChange={(e) => setCampForm({ ...campForm, minPurchaseRupees: Number(e.target.value) })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono"
-                  />
-                </div>
-
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Max Rewards Cap</label>
-                  <input
-                    type="number"
-                    min={1}
-                    value={campForm.maxRewards}
-                    onChange={(e) => setCampForm({ ...campForm, maxRewards: Number(e.target.value) })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono"
-                  />
-                </div>
-
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Individual Reward Expiry (Days)</label>
+                  <label className="font-bold text-slate-700 block mb-1">Pass Validity (Days)</label>
                   <input
                     type="number"
                     min={1}
@@ -1681,119 +1904,212 @@ export const QrRewardsPage: React.FC = () => {
                   />
                 </div>
 
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Campaign Start Date</label>
-                  <input
-                    type="date"
-                    required
-                    value={campForm.startsAt}
-                    onChange={(e) => setCampForm({ ...campForm, startsAt: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                  />
-                </div>
-
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Campaign End Date</label>
-                  <input
-                    type="date"
-                    required
-                    value={campForm.endsAt}
-                    onChange={(e) => setCampForm({ ...campForm, endsAt: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                  />
-                </div>
-
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Status</label>
-                  <select
-                    value={campForm.status}
-                    onChange={(e) => setCampForm({ ...campForm, status: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                <div className="sm:col-span-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvancedCampaign((v) => !v)}
+                    className="text-xs font-bold text-[#8A652F] hover:underline cursor-pointer inline-flex items-center gap-1"
                   >
-                    <option value="active">Active</option>
-                    <option value="draft">Draft</option>
-                    <option value="paused">Paused</option>
-                    <option value="ended">Ended</option>
-                  </select>
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    {showAdvancedCampaign ? 'Hide Advanced Options' : 'Show More Options (Optional Rules & Categories)'}
+                  </button>
                 </div>
 
-                <div className="flex flex-col justify-end gap-2">
-                  <label className="inline-flex items-center gap-2 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={campForm.allowStacking}
-                      onChange={(e) => setCampForm({ ...campForm, allowStacking: e.target.checked })}
-                    />
-                    <span className="font-medium text-slate-700">Allow discount stacking (Default: Disabled)</span>
-                  </label>
-                </div>
+                {showAdvancedCampaign && (
+                  <>
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">Instagram Reel URL</label>
+                      <input
+                        value={campForm.instagramReelUrl}
+                        onChange={(e) => setCampForm({ ...campForm, instagramReelUrl: e.target.value })}
+                        placeholder="https://instagram.com/reel/..."
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                      />
+                    </div>
 
-                <div className="sm:col-span-2">
-                  <label className="font-bold text-slate-700 block mb-1">
-                    Eligible Categories (leave empty for all garments)
-                  </label>
-                  <div className="flex flex-wrap gap-2">
-                    {categories.map((cat) => {
-                      const checked = campForm.eligibleCategoryIds.includes(cat.id)
-                      return (
-                        <label
-                          key={cat.id}
-                          className={`px-2.5 py-1 rounded-lg border text-[11px] cursor-pointer ${
-                            checked
-                              ? 'bg-[#111827] text-[#E8C99B] border-[#111827]'
-                              : 'bg-slate-50 text-slate-600 border-slate-200'
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            className="hidden"
-                            checked={checked}
-                            onChange={() => {
-                              const next = checked
-                                ? campForm.eligibleCategoryIds.filter((id) => id !== cat.id)
-                                : [...campForm.eligibleCategoryIds, cat.id]
-                              setCampForm({ ...campForm, eligibleCategoryIds: next })
-                            }}
-                          />
-                          {cat.name}
-                        </label>
-                      )
-                    })}
-                  </div>
-                </div>
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">Campaign Banner Image URL</label>
+                      <input
+                        value={campForm.bannerUrl}
+                        onChange={(e) => setCampForm({ ...campForm, bannerUrl: e.target.value })}
+                        placeholder="https://..."
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                      />
+                    </div>
 
-                <div className="sm:col-span-2">
-                  <label className="font-bold text-slate-700 block mb-1">
-                    Applicable Products Filter (optional, leave unselected for any product in eligible categories)
-                  </label>
-                  <select
-                    multiple
-                    value={campForm.eligibleProductIds}
-                    onChange={(e) =>
-                      setCampForm({
-                        ...campForm,
-                        eligibleProductIds: Array.from(e.target.selectedOptions).map((o) => o.value),
-                      })
-                    }
-                    className="w-full h-24 px-3 py-1.5 border border-slate-300 rounded-lg text-[11px]"
-                  >
-                    {products.slice(0, 80).map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name} ({p.sku}) — ₹{p.sellingPrice}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                    <div className="sm:col-span-2">
+                      <label className="font-bold text-slate-700 block mb-1">Description</label>
+                      <textarea
+                        rows={2}
+                        value={campForm.description}
+                        onChange={(e) => setCampForm({ ...campForm, description: e.target.value })}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                      />
+                    </div>
 
-                <div className="sm:col-span-2">
-                  <label className="font-bold text-slate-700 block mb-1">Terms & Conditions</label>
-                  <textarea
-                    rows={2}
-                    value={campForm.termsAndConditions}
-                    onChange={(e) => setCampForm({ ...campForm, termsAndConditions: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
-                  />
-                </div>
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">Discount Type</label>
+                      <select
+                        value={campForm.discountType}
+                        onChange={(e) =>
+                          setCampForm({ ...campForm, discountType: e.target.value as 'percentage' | 'fixed' })
+                        }
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                      >
+                        <option value="percentage">Percentage (%)</option>
+                        <option value="fixed">Fixed Amount (₹)</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">Max Discount Cap (₹ optional)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={campForm.maxDiscountRupees}
+                        onChange={(e) => setCampForm({ ...campForm, maxDiscountRupees: e.target.value })}
+                        placeholder="No cap"
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">Min Purchase Amount (₹)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        value={campForm.minPurchaseRupees}
+                        onChange={(e) => setCampForm({ ...campForm, minPurchaseRupees: Number(e.target.value) })}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">Max Rewards Cap</label>
+                      <input
+                        type="number"
+                        min={1}
+                        value={campForm.maxRewards}
+                        onChange={(e) => setCampForm({ ...campForm, maxRewards: Number(e.target.value) })}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">Campaign Start Date</label>
+                      <input
+                        type="date"
+                        required
+                        value={campForm.startsAt}
+                        onChange={(e) => setCampForm({ ...campForm, startsAt: e.target.value })}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">Campaign End Date</label>
+                      <input
+                        type="date"
+                        required
+                        value={campForm.endsAt}
+                        onChange={(e) => setCampForm({ ...campForm, endsAt: e.target.value })}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="font-bold text-slate-700 block mb-1">Status</label>
+                      <select
+                        value={campForm.status}
+                        onChange={(e) => setCampForm({ ...campForm, status: e.target.value })}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                      >
+                        <option value="active">Active</option>
+                        <option value="draft">Draft</option>
+                        <option value="paused">Paused</option>
+                        <option value="ended">Ended</option>
+                      </select>
+                    </div>
+
+                    <div className="flex flex-col justify-end gap-2">
+                      <label className="inline-flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={campForm.allowStacking}
+                          onChange={(e) => setCampForm({ ...campForm, allowStacking: e.target.checked })}
+                        />
+                        <span className="font-medium text-slate-700">Allow discount stacking (Default: Disabled)</span>
+                      </label>
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label className="font-bold text-slate-700 block mb-1">
+                        Eligible Categories (leave empty for all garments)
+                      </label>
+                      <div className="flex flex-wrap gap-2">
+                        {categories.map((cat) => {
+                          const checked = campForm.eligibleCategoryIds.includes(cat.id)
+                          return (
+                            <label
+                              key={cat.id}
+                              className={`px-2.5 py-1 rounded-lg border text-[11px] cursor-pointer ${
+                                checked
+                                  ? 'bg-[#111827] text-[#E8C99B] border-[#111827]'
+                                  : 'bg-slate-50 text-slate-600 border-slate-200'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                className="hidden"
+                                checked={checked}
+                                onChange={() => {
+                                  const next = checked
+                                    ? campForm.eligibleCategoryIds.filter((id) => id !== cat.id)
+                                    : [...campForm.eligibleCategoryIds, cat.id]
+                                  setCampForm({ ...campForm, eligibleCategoryIds: next })
+                                }}
+                              />
+                              {cat.name}
+                            </label>
+                          )
+                        })}
+                      </div>
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label className="font-bold text-slate-700 block mb-1">
+                        Applicable Products Filter (optional)
+                      </label>
+                      <select
+                        multiple
+                        value={campForm.eligibleProductIds}
+                        onChange={(e) =>
+                          setCampForm({
+                            ...campForm,
+                            eligibleProductIds: Array.from(e.target.selectedOptions).map((o) => o.value),
+                          })
+                        }
+                        className="w-full h-24 px-3 py-1.5 border border-slate-300 rounded-lg text-[11px]"
+                      >
+                        {products.slice(0, 80).map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name} ({p.sku}) — ₹{p.sellingPrice}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label className="font-bold text-slate-700 block mb-1">Terms & Conditions</label>
+                      <textarea
+                        rows={2}
+                        value={campForm.termsAndConditions}
+                        onChange={(e) => setCampForm({ ...campForm, termsAndConditions: e.target.value })}
+                        className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                      />
+                    </div>
+                  </>
+                )}
               </div>
 
               <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">

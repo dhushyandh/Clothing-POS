@@ -98,6 +98,40 @@ export const rewardsApi = {
       auth: false,
     })
   },
+  getPublicPromo(slug: string) {
+    return apiRequest(`/api/rewards/public/promo?slug=${encodeURIComponent(slug)}`, { auth: false })
+  },
+  claimPublicPromo(payload: {
+    slug: string
+    holderName: string
+    phone: string
+    instagramUsername?: string
+  }) {
+    return apiRequest('/api/rewards/public/promo/claim', {
+      method: 'POST',
+      body: payload,
+      auth: false,
+    })
+  },
+
+  // Simple Influencers & Promo QR Management
+  listInfluencers() {
+    return apiRequest('/api/rewards/influencers')
+  },
+  createInfluencer(payload: {
+    name: string
+    instagramHandle?: string
+    discountPercent: number
+    maxRewards?: number
+  }) {
+    return apiRequest('/api/rewards/influencers', { method: 'POST', body: payload })
+  },
+  updateInfluencer(id: string, payload: { status?: 'active' | 'paused'; discountPercent?: number; maxRewards?: number }) {
+    return apiRequest(`/api/rewards/influencers/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: payload,
+    })
+  },
 
   // POS checkout redemption endpoints
   reserveReward(payload: {

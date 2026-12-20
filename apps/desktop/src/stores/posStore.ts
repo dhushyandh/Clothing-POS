@@ -276,6 +276,7 @@ export interface StoreSettings {
   storeAddress: string
   storePhone: string
   gstin: string
+  upiId?: string
   invoicePrefix: string
   defaultGst: number
   receiptFooter: string

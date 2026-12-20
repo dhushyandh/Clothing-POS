@@ -10,23 +10,28 @@ import { handlePosSaveEntity, handlePosSync } from './handlers/posSyncHandlers.t
 import {
   handleAssignReward,
   handleCreateCampaign,
+  handleCreateInfluencer,
   handleGenerateRewards,
   handleGetDashboardAndAnalytics,
   handleListAuditLogs,
   handleListCampaigns,
+  handleListInfluencers,
   handleListRedemptions,
   handleListRewards,
   handlePosRedeemAndCheckout,
   handlePosReleaseReward,
   handlePosReserveReward,
   handlePosRevalidateReward,
+  handlePublicClaimPromo,
   handlePublicClaimReward,
   handlePublicDynamicQr,
   handlePublicGetClaim,
+  handlePublicGetPromo,
   handleRegenerateRewardLink,
   handleReissueReward,
   handleRevokeReward,
   handleUpdateCampaign,
+  handleUpdateInfluencer,
 } from './handlers/rewardHandlers.ts'
 
 export async function routeApiRequest(req: ApiRequest, res: ApiResponse) {
@@ -83,6 +88,24 @@ export async function routeApiRequest(req: ApiRequest, res: ApiResponse) {
     }
     if (path === '/api/rewards/public/qr' && method === 'POST') {
       return await handlePublicDynamicQr(req, res)
+    }
+    if (path === '/api/rewards/public/promo' && method === 'GET') {
+      return await handlePublicGetPromo(req, res)
+    }
+    if (path === '/api/rewards/public/promo/claim' && method === 'POST') {
+      return await handlePublicClaimPromo(req, res)
+    }
+
+    // Influencer Management Endpoints
+    if (path === '/api/rewards/influencers' && method === 'GET') {
+      return await handleListInfluencers(req, res)
+    }
+    if (path === '/api/rewards/influencers' && method === 'POST') {
+      return await handleCreateInfluencer(req, res)
+    }
+    const infMatch = path.match(/^\/api\/rewards\/influencers\/([^/]+)$/)
+    if (infMatch && (method === 'PATCH' || method === 'PUT')) {
+      return await handleUpdateInfluencer(req, res, decodeURIComponent(infMatch[1]))
     }
 
     // POS Billing QR Redemption Endpoints

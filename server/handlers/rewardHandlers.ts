@@ -2523,3 +2523,422 @@ export async function handleListAuditLogs(req: ApiRequest, res: ApiResponse) {
     return res.json(500, { success: false, error: err?.message || 'Failed to fetch audit logs' })
   }
 }
+
+/* ──────────────────────────────────────────────────────────────────────────
+ * 4. INFLUENCER PROMO QR & SIMPLE FOLLOWER CLAIM WORKFLOW
+ * ────────────────────────────────────────────────────────────────────────── */
+
+function buildPromoUrl(req: ApiRequest, slug: string): string {
+  const hostHeader = Array.isArray(req.headers['x-forwarded-host'])
+    ? req.headers['x-forwarded-host'][0]
+    : req.headers['x-forwarded-host'] || (Array.isArray(req.headers.host) ? req.headers.host[0] : req.headers.host)
+  const protoHeader = Array.isArray(req.headers['x-forwarded-proto'])
+    ? req.headers['x-forwarded-proto'][0]
+    : req.headers['x-forwarded-proto']
+  const base = getPublicAppUrl(hostHeader, protoHeader)
+  return `${base}/promo/${slug}`
+}
+
+export async function handleListInfluencers(req: ApiRequest, res: ApiResponse) {
+  const staff = await requireStaffAuth(req, res)
+  if (!staff) return
+
+  try {
+    const sql = getSql()
+    const rows = await sql`
+      SELECT
+        inf.*,
+        camp.issued_count,
+        camp.ends_at as campaign_ends_at,
+        COALESCE((SELECT COUNT(*) FROM reward_coupons rc WHERE rc.campaign_id = inf.default_campaign_id AND rc.status = 'redeemed'), 0)::int as redeemed_count,
+        COALESCE((SELECT SUM(rr.bill_final_total_paise) FROM reward_redemptions rr WHERE rr.campaign_id = inf.default_campaign_id), 0)::bigint as revenue_paise
+      FROM reward_influencers inf
+      JOIN reward_campaigns camp ON camp.id = inf.default_campaign_id
+      ORDER BY inf.created_at DESC;
+    `
+
+    return res.json(200, {
+      success: true,
+      influencers: rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        instagramHandle: r.instagram_handle ? `@${r.instagram_handle}` : '',
+        promoSlug: r.promo_slug,
+        promoUrl: buildPromoUrl(req, r.promo_slug),
+        campaignId: r.default_campaign_id,
+        discountPercent: Number(r.discount_percent),
+        maxRewards: Number(r.max_rewards),
+        issuedCount: Number(r.issued_count || 0),
+        redeemedCount: Number(r.redeemed_count || 0),
+        revenueRupees: Number((Number(r.revenue_paise || 0) / 100).toFixed(2)),
+        status: r.status,
+        createdAt: r.created_at,
+      })),
+    })
+  } catch (err: any) {
+    return res.json(500, { success: false, error: err?.message || 'Failed to load influencers' })
+  }
+}
+
+export async function handleCreateInfluencer(req: ApiRequest, res: ApiResponse) {
+  const staff = await requireStaffAuth(req, res, { adminOnly: true })
+  if (!staff) return
+
+  const b = req.body || {}
+  const name = String(b.name || '').trim()
+  const igHandle = normalizeInstagramHandle(b.instagramHandle) || null
+  const discountPercent = Math.min(100, Math.max(1, Math.round(Number(b.discountPercent || 10))))
+  const maxRewards = Math.min(5000, Math.max(1, Math.round(Number(b.maxRewards || 50))))
+
+  if (!name) {
+    return res.json(400, { success: false, error: 'Influencer name is required.' })
+  }
+
+  const infId = generateId('inf')
+  const campId = generateId('cmp')
+  const baseSlug =
+    (igHandle || name)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 32) || 'alan-creator'
+  const promoSlug = `${baseSlug}-${infId.slice(-4)}`
+  const campCode = `INF-${promoSlug.slice(0, 12).toUpperCase()}`
+  const endsAt = new Date(Date.now() + 90 * 24 * 60 * 60 * 1000).toISOString()
+
+  try {
+    const ipH = hashIp(req.ip)
+    await withTransaction(async (client) => {
+      const q = (text: string, params?: any[]) => client.query(text, params)
+
+      await q(
+        `INSERT INTO reward_campaigns (
+           id, code, name, description, campaign_type, influencer_name,
+           discount_type, discount_value, max_discount_paise, min_purchase_paise,
+           max_rewards, redemption_limit_per_reward, transferable, allow_stacking,
+           redemption_channel, default_reward_validity_days, terms_and_conditions,
+           public_campaign_slug, status, starts_at, ends_at, created_by
+         ) VALUES (
+           $1,$2,$3,$4,'influencer_promo',$5,'percentage',$6,NULL,0,$7,1,FALSE,FALSE,'in_store',7,$8,$9,'active',CURRENT_TIMESTAMP,$10,$11
+         );`,
+        [
+          campId,
+          campCode,
+          `${name} — ALAN Reel Offer`,
+          `Exclusive ALAN store offer promoted by ${name}`,
+          igHandle ? `@${igHandle}` : name,
+          discountPercent * 100,
+          maxRewards,
+          'Single-use ALAN store pass. Valid for 7 days from claim. Non-transferable.',
+          promoSlug,
+          endsAt,
+          staff.id,
+        ]
+      )
+
+      await q(
+        `INSERT INTO reward_influencers (
+           id, name, instagram_handle, promo_slug, default_campaign_id,
+           discount_percent, max_rewards, status, created_by
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,'active',$8);`,
+        [infId, name, igHandle, promoSlug, campId, discountPercent, maxRewards, staff.id]
+      )
+
+      await writeAuditLog(q, {
+        eventType: 'INFLUENCER_CREATED',
+        severity: 'info',
+        campaignId: campId,
+        actorType: 'admin',
+        actorId: staff.id,
+        actorName: staff.name,
+        ipHash: ipH,
+        details: { influencerId: infId, name, promoSlug, discountPercent, maxRewards },
+      })
+    })
+
+    return res.json(201, {
+      success: true,
+      influencer: {
+        id: infId,
+        name,
+        instagramHandle: igHandle ? `@${igHandle}` : '',
+        promoSlug,
+        promoUrl: buildPromoUrl(req, promoSlug),
+        campaignId: campId,
+        discountPercent,
+        maxRewards,
+      },
+    })
+  } catch (err: any) {
+    return res.json(500, { success: false, error: err?.message || 'Failed to add influencer' })
+  }
+}
+
+export async function handleUpdateInfluencer(req: ApiRequest, res: ApiResponse, influencerId: string) {
+  const staff = await requireStaffAuth(req, res, { adminOnly: true })
+  if (!staff) return
+
+  const b = req.body || {}
+  try {
+    await withTransaction(async (client) => {
+      const q = (text: string, params?: any[]) => client.query(text, params)
+      const curRes = await q(`SELECT * FROM reward_influencers WHERE id = $1 LIMIT 1;`, [influencerId])
+      const cur = curRes.rows[0]
+      if (!cur) throw new Error('Influencer not found')
+
+      const nextStatus = b.status === 'paused' ? 'paused' : b.status === 'active' ? 'active' : cur.status
+      const nextPct =
+        b.discountPercent !== undefined
+          ? Math.min(100, Math.max(1, Math.round(Number(b.discountPercent))))
+          : Number(cur.discount_percent)
+      const nextMax =
+        b.maxRewards !== undefined
+          ? Math.min(5000, Math.max(1, Math.round(Number(b.maxRewards))))
+          : Number(cur.max_rewards)
+
+      await q(
+        `UPDATE reward_influencers
+         SET status = $1, discount_percent = $2, max_rewards = $3, updated_at = CURRENT_TIMESTAMP
+         WHERE id = $4;`,
+        [nextStatus, nextPct, nextMax, influencerId]
+      )
+      await q(
+        `UPDATE reward_campaigns
+         SET status = $1, discount_value = $2, max_rewards = $3, updated_at = CURRENT_TIMESTAMP
+         WHERE id = $4;`,
+        [nextStatus, nextPct * 100, nextMax, cur.default_campaign_id]
+      )
+    })
+
+    return res.json(200, { success: true })
+  } catch (err: any) {
+    return res.json(400, { success: false, error: err?.message || 'Failed to update influencer' })
+  }
+}
+
+export async function handlePublicGetPromo(req: ApiRequest, res: ApiResponse) {
+  const rl = await checkRateLimit(`pub_promo:${hashIp(req.ip)}`, 60, 60)
+  if (!rl.allowed) {
+    return res.json(429, { success: false, error: 'Too many requests. Please wait a moment.' })
+  }
+
+  const slug = String(req.query.slug || '').trim().toLowerCase()
+  if (!slug) {
+    return res.json(404, { success: false, error: 'Invalid promo link.' })
+  }
+
+  try {
+    const sql = getSql()
+    const rows = await sql`
+      SELECT
+        inf.name as influencer_name,
+        inf.instagram_handle,
+        inf.promo_slug,
+        inf.discount_percent,
+        inf.max_rewards,
+        inf.status as inf_status,
+        camp.name as campaign_name,
+        camp.status as camp_status,
+        camp.issued_count,
+        camp.default_reward_validity_days,
+        camp.ends_at
+      FROM reward_influencers inf
+      JOIN reward_campaigns camp ON camp.id = inf.default_campaign_id
+      WHERE inf.promo_slug = ${slug}
+      LIMIT 1;
+    `
+    const row = rows[0]
+    if (!row) {
+      return res.json(200, { success: false, state: 'invalid_link', error: 'Promo link not found.' })
+    }
+
+    const remainingPasses = Math.max(0, Number(row.max_rewards) - Number(row.issued_count || 0))
+    const expired = new Date(row.ends_at).getTime() < Date.now()
+    const active =
+      row.inf_status === 'active' && row.camp_status === 'active' && remainingPasses > 0 && !expired
+
+    return res.json(200, {
+      success: true,
+      promo: {
+        slug: row.promo_slug,
+        influencerName: row.influencer_name,
+        instagramHandle: row.instagram_handle ? `@${row.instagram_handle}` : '',
+        campaignName: row.campaign_name,
+        discountPercent: Number(row.discount_percent),
+        discountLabel: `${Number(row.discount_percent)}% OFF`,
+        validityDays: Number(row.default_reward_validity_days || 7),
+        remainingPasses,
+        active,
+        exhausted: remainingPasses <= 0,
+        expired,
+      },
+    })
+  } catch (err: any) {
+    return res.json(500, { success: false, error: err?.message || 'Unable to load offer.' })
+  }
+}
+
+export async function handlePublicClaimPromo(req: ApiRequest, res: ApiResponse) {
+  const rl = await checkRateLimit(`pub_promo_claim:${hashIp(req.ip)}`, 15, 60)
+  if (!rl.allowed) {
+    return res.json(429, { success: false, error: `Please wait ${rl.retryAfterSeconds}s and retry.` })
+  }
+
+  const b = req.body || {}
+  const slug = String(b.slug || '').trim().toLowerCase()
+  const holderName = String(b.holderName || '').trim()
+  const phoneNorm = normalizePhone(b.phone)
+  const igHandle = normalizeInstagramHandle(b.instagramUsername) || null
+
+  if (!slug || !holderName || phoneNorm.length < 10) {
+    return res.json(400, {
+      success: false,
+      error: 'Enter your full name and a valid 10-digit mobile number.',
+    })
+  }
+
+  try {
+    const ipH = hashIp(req.ip)
+    const ua = String(req.headers['user-agent'] || '').slice(0, 240)
+    const result = await withTransaction(async (client) => {
+      const q = (text: string, params?: any[]) => client.query(text, params)
+      const rowRes = await q(
+        `SELECT inf.*, camp.issued_count, camp.status as camp_status, camp.ends_at, camp.default_reward_validity_days
+         FROM reward_influencers inf
+         JOIN reward_campaigns camp ON camp.id = inf.default_campaign_id
+         WHERE inf.promo_slug = $1
+         FOR UPDATE OF camp;`,
+        [slug]
+      )
+      const row = rowRes.rows[0]
+      if (!row) {
+        return { status: 404, body: { success: false, error: 'Promo offer not found.' } }
+      }
+      if (row.inf_status === 'paused' || row.status !== 'active' || row.camp_status !== 'active') {
+        return { status: 400, body: { success: false, error: 'This influencer offer is currently paused.' } }
+      }
+      if (new Date(row.ends_at).getTime() < Date.now()) {
+        return { status: 400, body: { success: false, error: 'This promo campaign has ended.' } }
+      }
+
+      // Enforce max 1 claim per mobile number on this influencer campaign
+      const existingByPhone = await q(
+        `SELECT id, reward_code, status FROM reward_coupons
+         WHERE campaign_id = $1 AND holder_phone_normalized = $2
+         LIMIT 1;`,
+        [row.default_campaign_id, phoneNorm]
+      )
+      if (existingByPhone.rows[0]) {
+        await writeAuditLog(q, {
+          eventType: 'PROMO_DUPLICATE_PHONE_BLOCKED',
+          severity: 'warning',
+          rewardId: existingByPhone.rows[0].id,
+          campaignId: row.default_campaign_id,
+          actorType: 'customer',
+          actorName: holderName,
+          ipHash: ipH,
+          details: { slug, phoneMasked: maskPhone(phoneNorm) },
+        })
+        return {
+          status: 409,
+          body: {
+            success: false,
+            error: `A pass (${existingByPhone.rows[0].reward_code}) was already claimed for this mobile number under this offer.`,
+          },
+        }
+      }
+
+      if (Number(row.issued_count || 0) >= Number(row.max_rewards)) {
+        return {
+          status: 400,
+          body: { success: false, error: 'All passes for this influencer drop have been claimed.' },
+        }
+      }
+
+      // Auto-link or create customer profile
+      let customerId: string | null = null
+      const custLookup = await q(
+        `SELECT id FROM customers WHERE RIGHT(REGEXP_REPLACE(phone, '[^0-9]', '', 'g'), 10) = $1 LIMIT 1;`,
+        [phoneNorm]
+      )
+      if (custLookup.rows[0]) {
+        customerId = custLookup.rows[0].id
+      } else {
+        customerId = generateId('cust')
+        await q(
+          `INSERT INTO customers (id, name, phone, total_spent, total_visits, loyalty_points, last_visit)
+           VALUES ($1, $2, $3, 0, 0, 0, 'Promo Pass Claim');`,
+          [customerId, holderName, phoneNorm]
+        )
+      }
+
+      const id = generateId('rwd')
+      const rewardCode = generateRewardCode()
+      const rawClaimToken = generateSecureClaimToken()
+      const tokenHash = hashToken(rawClaimToken)
+      const phoneMasked = maskPhone(phoneNorm)
+      const validityDays = Number(row.default_reward_validity_days || 7)
+      const expiry = new Date(
+        Math.min(new Date(row.ends_at).getTime(), Date.now() + validityDays * 86400000)
+      ).toISOString()
+
+      await q(
+        `INSERT INTO reward_coupons (
+           id, reward_code, campaign_id, claim_token_hash, customer_id,
+           holder_name, holder_phone_normalized, holder_phone_masked, instagram_username,
+           discount_type, discount_value, max_discount_paise, min_purchase_paise,
+           status, claim_expires_at, redeem_expires_at, claimed_at
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'percentage',$10,NULL,0,'available',$11,$11,CURRENT_TIMESTAMP);`,
+        [
+          id,
+          rewardCode,
+          row.default_campaign_id,
+          tokenHash,
+          customerId,
+          holderName,
+          phoneNorm,
+          phoneMasked,
+          igHandle,
+          Number(row.discount_percent) * 100,
+          expiry,
+        ]
+      )
+
+      await q(
+        `INSERT INTO reward_claims (id, reward_id, campaign_id, claim_ip_hash, user_agent_summary)
+         VALUES ($1,$2,$3,$4,$5);`,
+        [generateId('clm'), id, row.default_campaign_id, ipH, ua]
+      )
+
+      await q(
+        `UPDATE reward_campaigns SET issued_count = issued_count + 1, updated_at = CURRENT_TIMESTAMP WHERE id = $1;`,
+        [row.default_campaign_id]
+      )
+
+      await writeAuditLog(q, {
+        eventType: 'PROMO_REEL_CLAIMED',
+        severity: 'info',
+        rewardId: id,
+        campaignId: row.default_campaign_id,
+        actorType: 'customer',
+        actorName: holderName,
+        ipHash: ipH,
+        details: { slug, rewardCode, phoneMasked },
+      })
+
+      return {
+        status: 201,
+        body: {
+          success: true,
+          claimToken: rawClaimToken,
+          rewardCode,
+          rewardPath: `/reward/${rawClaimToken}`,
+        },
+      }
+    })
+
+    return res.json(result.status, result.body)
+  } catch (err: any) {
+    return res.json(500, { success: false, error: err?.message || 'Unable to claim promo pass' })
+  }
+}

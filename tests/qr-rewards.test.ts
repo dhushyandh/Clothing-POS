@@ -343,6 +343,7 @@ describe('Live Neon PostgreSQL API End-to-End Integration', () => {
       await sql`DELETE FROM sales WHERE id = ${sid};`
     }
     for (const cid of createdCampaignIds) {
+      await sql`DELETE FROM reward_influencers WHERE default_campaign_id = ${cid};`
       await sql`DELETE FROM reward_audit_logs WHERE campaign_id = ${cid};`
       await sql`DELETE FROM reward_claims WHERE campaign_id = ${cid};`
       await sql`DELETE FROM reward_reservations WHERE reward_id IN (SELECT id FROM reward_coupons WHERE campaign_id = ${cid});`
@@ -350,6 +351,7 @@ describe('Live Neon PostgreSQL API End-to-End Integration', () => {
       await sql`DELETE FROM reward_coupons WHERE campaign_id = ${cid};`
       await sql`DELETE FROM reward_campaigns WHERE id = ${cid};`
     }
+    await sql`DELETE FROM customers WHERE last_visit = 'Promo Pass Claim';`
   })
 
   it('enforces RBAC, public claim, dynamic QR, concurrent reservation lock, and atomic double-redemption block against Neon DB', async () => {
@@ -513,5 +515,53 @@ describe('Live Neon PostgreSQL API End-to-End Integration', () => {
     })
     assert.equal(rsvAfter.status, 400)
     assert.equal(rsvAfter.data.errorCode, 'REWARD_ALREADY_REDEEMED')
+  })
+
+  it('creates an Influencer Promo QR, lets followers claim once per mobile, and blocks duplicate phone claims', async () => {
+    if (!process.env.DATABASE_URL) return
+
+    const sql = getSql()
+    const adminRow = (await sql`SELECT id, name, role FROM staff WHERE status = 'Active';`).find((s) =>
+      String(s.role).toLowerCase().includes('admin')
+    )
+    assert.ok(adminRow)
+    const adminToken = signSessionToken(
+      { id: adminRow.id, role: adminRow.role, name: adminRow.name },
+      getPosAuthSecret()
+    )
+
+    const infRes = await invokeRouter({
+      method: 'POST',
+      path: '/api/rewards/influencers',
+      body: { name: 'Integration Influencer', instagramHandle: '@inf_test', discountPercent: 15, maxRewards: 20 },
+      token: adminToken,
+    })
+    assert.equal(infRes.status, 201)
+    const inf = infRes.data.influencer
+    createdCampaignIds.push(inf.campaignId)
+
+    const promoView = await invokeRouter({
+      method: 'GET',
+      path: '/api/rewards/public/promo',
+      query: { slug: inf.promoSlug },
+    })
+    assert.equal(promoView.status, 200)
+    assert.equal(promoView.data.promo.discountPercent, 15)
+
+    const uniquePhone = `9${String(Date.now()).slice(-9)}`
+    const claim1 = await invokeRouter({
+      method: 'POST',
+      path: '/api/rewards/public/promo/claim',
+      body: { slug: inf.promoSlug, holderName: 'Follower One', phone: uniquePhone },
+    })
+    assert.equal(claim1.status, 201)
+    assert.ok(claim1.data.claimToken)
+
+    const dupClaim = await invokeRouter({
+      method: 'POST',
+      path: '/api/rewards/public/promo/claim',
+      body: { slug: inf.promoSlug, holderName: 'Follower One Retry', phone: uniquePhone },
+    })
+    assert.equal(dupClaim.status, 409)
   })
 })
