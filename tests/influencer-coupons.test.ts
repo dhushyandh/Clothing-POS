@@ -70,6 +70,11 @@ describe('ALAN Influencer & Coupon Validation Engine', () => {
     assert.match(c1, /^ALAN-[A-Z0-9]{6}$/)
     assert.notEqual(c1, c2)
     assert.equal(normalizeCouponCode('  arun 10 '), 'ARUN10')
+    assert.equal(
+      normalizeCouponCode('https://alan-clothing.vercel.app/?coupon=ALAN-X7K9P2'),
+      'ALAN-X7K9P2'
+    )
+    assert.equal(normalizeCouponCode('/?code=arun10'), 'ARUN10')
   })
 
   it('validates 1% to 100% public & exclusive coupons with caps and minimums', () => {
@@ -360,12 +365,27 @@ describe('Live Neon PostgreSQL Influencer, Coupon & Checkout Integration', () =>
     const couponId = cpnRes.data.couponId
     createdCouponIds.push(couponId)
 
-    // 3. Validate without consuming
+    // 2b. Public Coupon Pass endpoint lookup (no auth required)
+    const pubRes = await invokeRouter({
+      method: 'GET',
+      path: `/api/public/coupon/${encodeURIComponent(exCode)}`,
+    })
+    assert.equal(pubRes.status, 200)
+    assert.equal(pubRes.data.coupon.couponCode, exCode)
+    assert.equal(pubRes.data.coupon.displayStatus, 'Active')
+
+    // 3. Validate via scanned URL without consuming
     const testCart = [{ productId: 'adhoc-tee', unitPrice: 1000, discountAmount: 0, qty: 1, gstPercent: 5 }]
     const valRes = await invokeRouter({
       method: 'POST',
       path: '/api/coupons/validate',
-      body: { couponCode: exCode, cartItems: testCart, manualDiscountPercent: 0, hasGiftOrVoucher: false, customerPhone: '9876500001' },
+      body: {
+        couponCode: `https://alan-clothing.vercel.app/?coupon=${exCode}`,
+        cartItems: testCart,
+        manualDiscountPercent: 0,
+        hasGiftOrVoucher: false,
+        customerPhone: '9876500001',
+      },
       token: adminToken,
     })
     assert.equal(valRes.status, 200)

@@ -17,6 +17,7 @@ import {
   handleListCouponRedemptions,
   handleListCoupons,
   handleListInfluencers,
+  handlePublicGetCoupon,
   handleReinstateCouponRedemption,
   handleUpdateCoupon,
   handleUpdateInfluencer,
@@ -114,6 +115,12 @@ export async function routeApiRequest(req: ApiRequest, res: ApiResponse) {
     const cpnMatch = path.match(/^\/api\/coupons\/([^/]+)$/)
     if (cpnMatch && (method === 'PATCH' || method === 'PUT')) {
       return await handleUpdateCoupon(req, res, decodeURIComponent(cpnMatch[1]))
+    }
+
+    // Public Coupon Pass lookup (for QR scan links on customer phones)
+    const pubCpnMatch = path.match(/^\/api\/public\/coupon\/([^/]+)$/)
+    if (pubCpnMatch && method === 'GET') {
+      return await handlePublicGetCoupon(req, res, decodeURIComponent(pubCpnMatch[1]))
     }
 
     return res.json(404, { success: false, error: `API route not found: ${method} ${path}` })

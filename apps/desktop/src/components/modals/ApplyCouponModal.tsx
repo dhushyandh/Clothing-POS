@@ -12,7 +12,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react'
-import { couponsApi } from '../../services/api/apiClient'
+import { couponsApi, extractCouponCode } from '../../services/api/apiClient'
 
 export interface AppliedCouponDetails {
   id: string
@@ -104,7 +104,7 @@ export const ApplyCouponModal: React.FC<Props> = ({
 
   const validateAndApply = useCallback(
     async (rawCode: string) => {
-      const cleaned = rawCode.trim().toUpperCase()
+      const cleaned = extractCouponCode(rawCode)
       if (!cleaned || submitting) return
 
       if (!serverAuthenticated) {
@@ -189,9 +189,10 @@ export const ApplyCouponModal: React.FC<Props> = ({
             const img = ctx.getImageData(0, 0, canvas.width, canvas.height)
             const decoded = jsQR(img.data, img.width, img.height, { inversionAttempts: 'dontInvert' })
             if (decoded?.data) {
-              setCodeInput(decoded.data)
+              const extracted = extractCouponCode(decoded.data)
+              setCodeInput(extracted)
               stopCamera()
-              validateAndApply(decoded.data)
+              validateAndApply(extracted)
               return
             }
           }

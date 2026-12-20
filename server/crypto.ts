@@ -42,10 +42,25 @@ export function generateExclusiveCouponCode(): string {
 }
 
 /**
- * Normalizes a manual public or exclusive coupon code to trimmed uppercase.
+ * Normalizes a manual public/exclusive coupon code or full ALAN coupon link (`?coupon=...`) to trimmed uppercase.
  */
 export function normalizeCouponCode(raw?: string | null): string {
-  return String(raw || '')
+  let value = String(raw || '').trim()
+  if (/^https?:\/\//i.test(value) || /[?&](?:coupon|code)=/i.test(value)) {
+    try {
+      const parsed = new URL(value.startsWith('http') ? value : `https://alan.local/?${value.replace(/^[/?]+/, '')}`)
+      const fromParam = parsed.searchParams.get('coupon') || parsed.searchParams.get('code')
+      if (fromParam) {
+        value = fromParam
+      }
+    } catch {
+      const m = value.match(/[?&](?:coupon|code)=([^&#]+)/i)
+      if (m?.[1]) {
+        value = decodeURIComponent(m[1])
+      }
+    }
+  }
+  return value
     .trim()
     .toUpperCase()
     .replace(/\s+/g, '')

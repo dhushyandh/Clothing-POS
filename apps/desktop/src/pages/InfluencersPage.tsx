@@ -25,7 +25,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import alanLogoImg from '../assets/alan-logo.png'
-import { couponsApi } from '../services/api/apiClient'
+import { buildCouponShareUrl, couponsApi } from '../services/api/apiClient'
 import { useAuthStore } from '../stores/authStore'
 import { usePosStore } from '../stores/posStore'
 
@@ -366,8 +366,8 @@ export const InfluencersPage: React.FC = () => {
   const openCouponQrModal = async (c: any) => {
     setQrModalCoupon(c)
     try {
-      // Optional QR encodes ONLY the same unified coupon identifier
-      const url = await QRCode.toDataURL(c.couponCode, {
+      // Encodes clickable public pass URL (`https://.../?coupon=CODE`) using the unified coupon identifier
+      const url = await QRCode.toDataURL(buildCouponShareUrl(c.couponCode), {
         width: 260,
         margin: 2,
         errorCorrectionLevel: 'M',
@@ -423,7 +423,7 @@ export const InfluencersPage: React.FC = () => {
       ctx.fillText(`With ${c.influencerName}`, 320, 298)
     }
 
-    const qrUrl = await QRCode.toDataURL(c.couponCode, { width: 320, margin: 2 })
+    const qrUrl = await QRCode.toDataURL(buildCouponShareUrl(c.couponCode), { width: 320, margin: 2 })
     const qrImg = new Image()
     qrImg.src = qrUrl
     await new Promise<void>((r) => {
@@ -450,17 +450,18 @@ export const InfluencersPage: React.FC = () => {
   }
 
   const handleShareCoupon = async (c: any) => {
-    const shareText = `ALAN Exclusive Offer: Use code ${c.couponCode} for ${c.discountPercent}% OFF in-store! Valid till ${new Date(c.expiresAt).toLocaleDateString('en-IN')}.`
+    const link = buildCouponShareUrl(c.couponCode)
+    const shareText = `ALAN Exclusive Offer: Use code ${c.couponCode} for ${c.discountPercent}% OFF in-store! Valid till ${new Date(c.expiresAt).toLocaleDateString('en-IN')}. View pass: ${link}`
     if (navigator.share) {
       try {
-        await navigator.share({ title: `ALAN Coupon ${c.couponCode}`, text: shareText })
+        await navigator.share({ title: `ALAN Coupon ${c.couponCode}`, text: shareText, url: link })
         return
       } catch {
         // fallback to clipboard
       }
     }
     navigator.clipboard.writeText(shareText)
-    toast.success('Coupon share message copied to clipboard')
+    toast.success('Coupon link & share message copied to clipboard')
   }
 
   const handlePrintCoupon = (c: any) => {
@@ -1598,8 +1599,21 @@ export const InfluencersPage: React.FC = () => {
               <div className="font-mono font-extrabold text-base text-[#111827] bg-slate-100 py-2 rounded-xl">
                 {qrModalCoupon.couponCode}
               </div>
+              <div className="flex items-center justify-between gap-2 bg-[#FAF6EE] border border-[#C89B62]/40 rounded-xl px-2.5 py-1.5 text-[11px] text-[#6E4E21]">
+                <span className="truncate font-mono">{buildCouponShareUrl(qrModalCoupon.couponCode)}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard.writeText(buildCouponShareUrl(qrModalCoupon.couponCode))
+                    toast.success('Copied discount link')
+                  }}
+                  className="font-bold underline shrink-0 cursor-pointer"
+                >
+                  Copy Link
+                </button>
+              </div>
               <p className="text-[11px] text-slate-500">
-                Customers can show this QR or mention the code verbally at ALAN billing. Both use identical validation.
+                Scanning opens the ALAN Coupon Pass link on a phone and validates cleanly at POS billing.
               </p>
               <div className="grid grid-cols-2 gap-2 pt-2">
                 <button

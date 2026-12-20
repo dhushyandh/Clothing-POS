@@ -27,6 +27,44 @@ export function getAuthToken(): string | null {
   }
 }
 
+export function getPublicAppOrigin(): string {
+  const configured = (import.meta as any).env?.VITE_PUBLIC_APP_URL
+  if (configured && String(configured).trim()) {
+    return String(configured).trim().replace(/\/+$/, '')
+  }
+  if (typeof window !== 'undefined') {
+    const { protocol, hostname, origin } = window.location
+    if (
+      (protocol === 'https:' || protocol === 'http:') &&
+      hostname !== 'localhost' &&
+      hostname !== '127.0.0.1' &&
+      origin !== 'null'
+    ) {
+      return origin.replace(/\/+$/, '')
+    }
+  }
+  return DEFAULT_CLOUD_API_ORIGIN
+}
+
+export function buildCouponShareUrl(couponCode: string): string {
+  return `${getPublicAppOrigin()}/?coupon=${encodeURIComponent(couponCode.trim().toUpperCase())}`
+}
+
+export function extractCouponCode(rawInput: string): string {
+  let value = String(rawInput || '').trim()
+  if (/^https?:\/\//i.test(value) || /[?&](?:coupon|code)=/i.test(value)) {
+    try {
+      const parsed = new URL(value.startsWith('http') ? value : `https://alan.local/?${value.replace(/^[/?]+/, '')}`)
+      const fromParam = parsed.searchParams.get('coupon') || parsed.searchParams.get('code')
+      if (fromParam) value = fromParam
+    } catch {
+      const m = value.match(/[?&](?:coupon|code)=([^&#]+)/i)
+      if (m?.[1]) value = decodeURIComponent(m[1])
+    }
+  }
+  return value.trim().toUpperCase().replace(/\s+/g, '')
+}
+
 export function getApiBaseUrl(): string {
   const configured = (import.meta as any).env?.VITE_API_BASE_URL
   if (typeof window !== 'undefined') {
@@ -221,5 +259,10 @@ export const couponsApi = {
     sale: any
   }) {
     return apiRequest('/api/coupons/checkout', { method: 'POST', body: payload })
+  },
+  getPublicCoupon(code: string) {
+    return apiRequest(`/api/public/coupon/${encodeURIComponent(extractCouponCode(code))}`, {
+      auth: false,
+    })
   },
 }

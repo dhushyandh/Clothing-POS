@@ -12,6 +12,7 @@ import { CustomersPage } from './pages/CustomersPage'
 import { ReturnsPage } from './pages/ReturnsPage'
 import { GiftSchemesPage } from './pages/GiftSchemesPage'
 import { InfluencersPage } from './pages/InfluencersPage'
+import { PublicCouponPassPage } from './pages/PublicCouponPassPage'
 import { StaffPage } from './pages/StaffPage'
 import { ReportsPage } from './pages/ReportsPage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -31,6 +32,13 @@ export default function App() {
   const { setCurrentCashier, staff, settings, syncWithCloudDatabase } = usePosStore()
   const [showSplash, setShowSplash] = useState(true)
   const [activeNav, setActiveNav] = useState('dashboard')
+
+  // Public Coupon Pass view (`/?coupon=CODE`) when scanned by customer's phone
+  const publicCouponParam =
+    typeof window !== 'undefined'
+      ? new URLSearchParams(window.location.search).get('coupon') ||
+        new URLSearchParams(window.location.search).get('code')
+      : null
 
   // Automatically hydrate all live store data from Neon PostgreSQL cloud database on startup
   useEffect(() => {
@@ -136,6 +144,10 @@ export default function App() {
         cashierName: 'Admin (ALN-01)',
       })
     }
+  }
+
+  if (publicCouponParam && publicCouponParam.trim()) {
+    return <PublicCouponPassPage couponCode={publicCouponParam} />
   }
 
   // 1. Show Branded Splash Screen on First Load

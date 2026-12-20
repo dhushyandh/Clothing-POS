@@ -1487,3 +1487,78 @@ export async function handleCheckoutWithCoupon(req: ApiRequest, res: ApiResponse
     return res.json(500, { success: false, error: err?.message || 'Checkout transaction failed' })
   }
 }
+
+export async function handlePublicGetCoupon(req: ApiRequest, res: ApiResponse, rawCode: string) {
+  const rl = await checkRateLimit(`pubcpn:${req.ip}`, 40, 60)
+  if (!rl.allowed) {
+    return res.json(429, { success: false, error: 'Too many requests. Please try again in a moment.' })
+  }
+
+  const code = normalizeCouponCode(rawCode)
+  if (!code || code.length < 2 || code.length > 64) {
+    return res.json(400, { success: false, error: 'Invalid coupon code.' })
+  }
+
+  try {
+    const sql = getSql()
+    const rows = await sql`
+      SELECT
+        c.coupon_code,
+        c.coupon_name,
+        c.coupon_type,
+        c.discount_percent,
+        c.min_purchase_paise,
+        c.max_discount_paise,
+        c.starts_at,
+        c.expires_at,
+        c.max_redemptions,
+        c.redemption_count,
+        c.one_per_customer,
+        c.allow_stacking,
+        c.status,
+        c.assigned_customer_name,
+        i.name AS influencer_name
+      FROM coupons c
+      LEFT JOIN influencers i ON i.id = c.influencer_id
+      WHERE c.coupon_code = ${code}
+      LIMIT 1;
+    `
+
+    const c = rows[0]
+    if (!c) {
+      return res.json(404, {
+        success: false,
+        error: 'This ALAN coupon code was not found or may have been removed.',
+      })
+    }
+
+    const displayStatus = computeCouponDisplayStatus(c)
+    const assignedFirstName = c.assigned_customer_name
+      ? String(c.assigned_customer_name).trim().split(/\s+/)[0]
+      : null
+
+    return res.json(200, {
+      success: true,
+      coupon: {
+        couponCode: c.coupon_code,
+        couponName: c.coupon_name,
+        couponType: c.coupon_type,
+        influencerName: c.influencer_name || null,
+        discountPercent: Number(c.discount_percent),
+        minPurchaseRupees: Number((Number(c.min_purchase_paise || 0) / 100).toFixed(2)),
+        maxDiscountRupees:
+          c.max_discount_paise !== null && c.max_discount_paise !== undefined
+            ? Number((Number(c.max_discount_paise) / 100).toFixed(2))
+            : null,
+        startsAt: c.starts_at,
+        expiresAt: c.expires_at,
+        onePerCustomer: Boolean(c.one_per_customer),
+        allowStacking: Boolean(c.allow_stacking),
+        displayStatus,
+        assignedToFirstName: assignedFirstName,
+      },
+    })
+  } catch (err: any) {
+    return res.json(500, { success: false, error: err?.message || 'Could not load coupon details' })
+  }
+}
