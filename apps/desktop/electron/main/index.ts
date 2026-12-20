@@ -12,7 +12,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 process.env.APP_ROOT = app.isPackaged ? app.getAppPath() : path.join(__dirname, '..')
 
 // Set application name early so OS window manager and taskbar use the branded Alan identity
-app.name = "ALAN POS"
+app.name = "ALAN"
 
 // Explicitly register Windows Application User Model ID so Windows Taskbar binds to Alan POS
 if (process.platform === 'win32') {
@@ -135,7 +135,7 @@ async function createWindow() {
     : (!appIcon.isEmpty() ? appIcon : undefined)
 
   win = new BrowserWindow({
-    title: "ALAN — Point of Sale",
+    title: "ALAN",
     icon: windowIcon,
     width: 1540,
     height: 960,

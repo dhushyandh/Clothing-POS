@@ -100,11 +100,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {(!isCollapsed || isMobileOpen) && (
           <div className="text-center mt-1.5 w-full animate-in fade-in duration-200">
-            <div className="text-[14px] font-serif font-bold text-white tracking-wide">
+            <div className="text-[15px] font-serif font-bold text-white tracking-[0.18em]">
               ALAN
-            </div>
-            <div className="inline-block mt-1 px-2.5 py-0.5 rounded-md bg-[#2A211B] border border-[#3E3229] text-[10px] font-semibold tracking-wider text-[#E8C99B]">
-              Retail POS System
             </div>
           </div>
         )}

@@ -88,9 +88,8 @@ export const Topbar: React.FC<TopbarProps> = ({
         </div>
 
         <div className="min-w-0">
-          <h1 className="text-xs sm:text-[15px] font-bold text-white tracking-tight flex items-center gap-1.5 truncate">
-            <span className="truncate">ALAN</span>
-            <span className="text-[#D2A770] font-extrabold">– POS</span>
+          <h1 className="text-xs sm:text-[15px] font-extrabold text-white tracking-wider truncate">
+            ALAN
           </h1>
           <p className="hidden lg:block text-[11px] text-[#A3988E] font-medium truncate">
             Main Store • Vellore

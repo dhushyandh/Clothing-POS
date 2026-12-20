@@ -118,10 +118,10 @@ export const LoginPage: React.FC = () => {
               />
             </div>
             <h2 className="text-xl font-black text-white tracking-wide">
-              Tailored Style. Precision POS.
+              Tailored Style. Crafted Quality.
             </h2>
             <p className="text-xs text-[#9CA3AF] mt-2 max-w-[260px] leading-relaxed">
-              High-performance Windows Point of Sale and inventory terminal for ALAN.
+              Billing, inventory, and store operations terminal for ALAN.
             </p>
           </div>
 
@@ -146,7 +146,7 @@ export const LoginPage: React.FC = () => {
             {/* Header */}
             <div className="mb-6">
               <span className="text-[11px] font-bold uppercase tracking-wider text-[#A77B31] block mb-1">
-                Alan Store Terminal Sign-In
+                ALAN Sign-In
               </span>
               <h2 className="text-2xl font-black text-[#111827] tracking-tight">
                 Welcome Back
@@ -333,7 +333,7 @@ export const LoginPage: React.FC = () => {
 
           {/* Footer note */}
           <div className="text-center text-[10px] text-slate-400 pt-3">
-            ALAN POS • Flagship Edition • Windows 10/11
+            ALAN • Flagship Edition • Windows 10/11
           </div>
         </div>
       </div>

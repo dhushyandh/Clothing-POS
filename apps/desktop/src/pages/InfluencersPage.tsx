@@ -461,7 +461,7 @@ export const InfluencersPage: React.FC = () => {
     ctx.textAlign = 'center'
     ctx.fillStyle = '#E8C99B'
     ctx.font = 'bold 20px sans-serif'
-    ctx.fillText('ALAN STORE PRIVILEGE COUPON', 320, 198)
+    ctx.fillText('ALAN PRIVILEGE COUPON', 320, 198)
 
     ctx.fillStyle = '#FFFFFF'
     ctx.font = 'bold 48px sans-serif'

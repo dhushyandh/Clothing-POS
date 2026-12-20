@@ -49,7 +49,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
           <span>EST. 2026</span>
         </div>
         <div className="flex justify-between items-center text-[10px] uppercase font-mono tracking-widest text-[#C89B62]/70">
-          <span>RETAIL POS SYSTEM</span>
+          <span>MAIN STORE</span>
           <span>FLAGSHIP EDITION</span>
         </div>
       </div>
@@ -73,7 +73,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
           ALAN
         </h1>
         <p className="text-xs font-bold uppercase tracking-[0.22em] text-[#E8C99B] mt-1">
-          Retail POS System
+          Flagship Store
         </p>
 
         {/* Minimalist Gold Progress Bar */}

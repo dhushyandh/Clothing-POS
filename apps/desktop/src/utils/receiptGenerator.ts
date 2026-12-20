@@ -498,7 +498,7 @@ export function generateReturnSlipHtml(record: any): string {
           <span>Cashier: ________________</span>
         </div>
         <div class="center" style="margin-top: 12px; font-size: 10px;">
-          *** ALAN • RETAIL POS ***
+          *** ALAN ***
         </div>
       </body>
     </html>
@@ -584,7 +584,7 @@ export function generateExchangeSlipHtml(record: any): string {
           <span>Cashier: ________________</span>
         </div>
         <div class="center" style="margin-top: 12px; font-size: 10px;">
-          *** ALAN • RETAIL POS ***
+          *** ALAN ***
         </div>
       </body>
     </html>
