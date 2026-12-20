@@ -1,6 +1,12 @@
 const AUTH_TOKEN_STORAGE_KEY = 'alan_pos_auth_token'
 const DEFAULT_CLOUD_API_ORIGIN = 'https://alan-clothing.vercel.app'
 
+let unauthorizedHandler: (() => void) | null = null
+
+export function registerUnauthorizedHandler(handler: () => void) {
+  unauthorizedHandler = handler
+}
+
 export function setAuthToken(token: string | null) {
   try {
     if (token) {
@@ -70,6 +76,15 @@ export async function apiRequest<T = any>(
     success: false,
     error: `HTTP ${res.status} ${res.statusText}`,
   }))
+
+  if (res.status === 401 && options.auth !== false) {
+    setAuthToken(null)
+    try {
+      unauthorizedHandler?.()
+    } catch {
+      // ignore callback error
+    }
+  }
 
   if (!res.ok && data && typeof data === 'object' && data.success === undefined) {
     data.success = false

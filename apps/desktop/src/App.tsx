@@ -27,7 +27,7 @@ import { usePosStore } from './stores/posStore'
 import { Toaster } from 'sonner'
 
 export default function App() {
-  const { isAuthenticated, currentUser, checkUrlForOAuthCode } = useAuthStore()
+  const { isAuthenticated, currentUser, checkUrlForOAuthCode, verifyServerSession } = useAuthStore()
   const { setCurrentCashier, staff, settings, syncWithCloudDatabase } = usePosStore()
   const [showSplash, setShowSplash] = useState(true)
   const [activeNav, setActiveNav] = useState('dashboard')
@@ -66,6 +66,13 @@ export default function App() {
   useEffect(() => {
     checkUrlForOAuthCode()
   }, [checkUrlForOAuthCode])
+
+  // Verify persisted server session token on startup / login state changes
+  useEffect(() => {
+    if (isAuthenticated) {
+      verifyServerSession()
+    }
+  }, [isAuthenticated, verifyServerSession])
 
   // Modals state
   const [selectedTx, setSelectedTx] = useState<any | null>(null)

@@ -54,7 +54,7 @@ function generatePreviewCode(type: 'public' | 'exclusive'): string {
 }
 
 export const InfluencersPage: React.FC = () => {
-  const { currentUser, serverAuthenticated } = useAuthStore()
+  const { currentUser, serverAuthenticated, logout } = useAuthStore()
   const { customers } = usePosStore()
   const isAdmin = currentUser?.role === 'Admin'
 
@@ -222,6 +222,10 @@ export const InfluencersPage: React.FC = () => {
   const handleSaveInfluencer = async (e: React.FormEvent) => {
     e.preventDefault()
     if (submitting) return
+    if (!serverAuthenticated) {
+      toast.error('Server session inactive or expired. Click "Sign Out & Re-Sign In" to authenticate.')
+      return
+    }
     setSubmitting(true)
     try {
       const res = editingInf
@@ -552,11 +556,20 @@ export const InfluencersPage: React.FC = () => {
       </div>
 
       {!serverAuthenticated && (
-        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-center gap-3 text-xs text-amber-900">
-          <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0" />
-          <div>
-            <strong>Server Login Required:</strong> Sign in while online to load and manage live influencer profiles and coupon redemptions.
+        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900">
+          <div className="flex items-center gap-3">
+            <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0" />
+            <div>
+              <strong>Server Session Required:</strong> You are currently in an offline or expired local session. Sign in again while online to manage live influencer profiles and coupons.
+            </div>
           </div>
+          <button
+            type="button"
+            onClick={() => logout()}
+            className="px-3.5 py-2 rounded-lg bg-[#161210] text-[#E8C99B] hover:bg-[#231D19] font-bold text-xs shrink-0 cursor-pointer"
+          >
+            Sign Out & Re-Sign In
+          </button>
         </div>
       )}
 

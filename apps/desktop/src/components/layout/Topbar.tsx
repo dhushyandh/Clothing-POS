@@ -221,8 +221,8 @@ export const Topbar: React.FC<TopbarProps> = ({
               <div className="text-xs font-bold text-white truncate leading-tight">
                 {currentUser?.name || 'Cashier 1'}
               </div>
-              <div className="text-[10px] text-emerald-400 font-mono truncate">
-                {currentUser?.role || 'Admin'}
+              <div className={`text-[10px] font-mono truncate ${serverAuthenticated ? 'text-emerald-400' : 'text-amber-400'}`}>
+                {currentUser?.role || 'Admin'}{!serverAuthenticated ? ' • Offline' : ''}
               </div>
             </div>
 

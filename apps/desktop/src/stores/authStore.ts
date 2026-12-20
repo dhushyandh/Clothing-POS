@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
-import { apiRequest, getAuthToken, setAuthToken } from '../services/api/apiClient'
+import { apiRequest, getAuthToken, registerUnauthorizedHandler, setAuthToken } from '../services/api/apiClient'
 
 export interface AuthUser {
   id: string
@@ -126,6 +126,7 @@ export const useAuthStore = create<AuthState>()(
             })
             return true
           }
+          setAuthToken(null)
           set({ serverAuthenticated: false })
           return false
         } catch {
@@ -330,15 +331,36 @@ export const useAuthStore = create<AuthState>()(
           try {
             const result = await (window as any).electronAPI.exchangeGoogleCode(code)
             if (result && result.success && result.user) {
+              let serverAuthOk = false
+              let authoritativeRole = mapServerRole(result.user.role || 'Admin')
+              if (result.accessToken) {
+                try {
+                  const apiRes = await apiRequest<{ success: boolean; token?: string; user?: any }>(
+                    '/api/auth/google',
+                    {
+                      method: 'POST',
+                      body: { accessToken: result.accessToken },
+                      auth: false,
+                    }
+                  )
+                  if (apiRes?.success && apiRes.token && apiRes.user) {
+                    setAuthToken(apiRes.token)
+                    serverAuthOk = true
+                    authoritativeRole = mapServerRole(apiRes.user.role)
+                  }
+                } catch {
+                  serverAuthOk = false
+                }
+              }
               set({
                 isAuthenticated: true,
-                serverAuthenticated: false,
+                serverAuthenticated: serverAuthOk,
                 currentUser: {
                   id: result.user.id,
                   name: result.user.name,
                   email: result.user.email,
                   avatar: result.user.avatar,
-                  role: mapServerRole(result.user.role || 'Admin'),
+                  role: authoritativeRole,
                   authProvider: 'google',
                 },
               })
@@ -369,3 +391,7 @@ export const useAuthStore = create<AuthState>()(
     }
   )
 )
+
+registerUnauthorizedHandler(() => {
+  useAuthStore.setState({ serverAuthenticated: false })
+})

@@ -67,6 +67,7 @@ export const DESKTOP_CLIENT_SECRET =
 
 export interface GoogleAuthResult {
   success: boolean
+  accessToken?: string
   user?: {
     id: string
     name: string
@@ -280,6 +281,7 @@ export async function exchangeGoogleCodeWithPKCE(
 
     return {
       success: true,
+      accessToken: tokenData.access_token,
       user: {
         id: userInfo.sub,
         name: userInfo.name || userInfo.email.split('@')[0],

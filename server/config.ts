@@ -1,7 +1,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import { fileURLToPath } from 'node:url'
 
+const __configDir = path.dirname(fileURLToPath(import.meta.url))
 let envLoaded = false
 
 function loadLocalEnvOnce() {
@@ -14,7 +16,9 @@ function loadLocalEnvOnce() {
   const candidates = [
     path.resolve(process.cwd(), '.env'),
     path.resolve(process.cwd(), 'apps', 'desktop', '.env'),
+    path.resolve(process.cwd(), '..', '.env'),
     path.resolve(process.cwd(), '..', '..', '.env'),
+    path.resolve(__configDir, '..', '.env'),
   ]
 
   for (const filePath of candidates) {
