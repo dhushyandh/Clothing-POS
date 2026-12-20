@@ -52,7 +52,7 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
   const loyaltyPoints = transaction.customerLoyaltyPoints || 0
   const itemDiscount = transaction.itemDiscountTotal || 0
   const billDiscount = transaction.billDiscount || 0
-  const couponDiscount = transaction.couponDiscount || 0
+  const couponDiscount = Number(transaction.couponDiscount || 0)
 
   const lineItems = transaction.items && transaction.items.length > 0
     ? transaction.items.map((i: any) => ({
@@ -68,16 +68,29 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
         { name: 'Garment Article', qty: 1, price: displayAmount, mrp: Math.round(displayAmount * 1.25), total: displayAmount },
       ]
 
-  const totalPcs = lineItems.reduce((s: number, it: any) => s + (it.qty || 1), 0)
-  const totalMrp = lineItems.reduce((s: number, it: any) => s + ((it.mrp || Math.round(it.price * 1.25)) * (it.qty || 1)), 0)
-  const effectiveDiscount = (itemDiscount + billDiscount + couponDiscount) > 0
-    ? Math.round(itemDiscount + billDiscount + couponDiscount)
-    : Math.max(0, totalMrp - displayAmount)
-  const totalSavings = transaction.totalSavings || effectiveDiscount
+  const itemsSum = lineItems.reduce(
+    (s: number, it: any) => s + Number(it.total ?? (it.price || 0) * (it.qty || 1)),
+    0
+  )
+  const subtotalDisplay = itemsSum > 0 ? itemsSum : Number(transaction.subtotal || displayAmount || 0)
+  const extraDiscount = Math.max(0, Number(itemDiscount) + Number(billDiscount))
+  const effectiveDiscount = Number(extraDiscount + couponDiscount)
+  const totalSavings = Number(transaction.totalSavings || effectiveDiscount || 0)
 
-  const taxableValue = (displayAmount / 1.05).toFixed(2)
-  const totalGst = (displayAmount - displayAmount / 1.05).toFixed(2)
-  const halfGst = (Number(totalGst) / 2).toFixed(2)
+  const fmtAmt = (n: number) =>
+    Number(n || 0).toLocaleString('en-IN', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })
+
+  const gstAmt = Number(
+    transaction.taxTotal !== undefined && transaction.taxTotal !== null
+      ? transaction.taxTotal
+      : Math.max(0, displayAmount - displayAmount / 1.05)
+  )
+  const taxableAmt = Math.max(0, displayAmount - gstAmt)
+  const rawCustomer = transaction.customerName || 'Walk-in'
+  const customerDisplay = rawCustomer === 'Walk-in Customer' ? 'Walk-in' : rawCustomer
 
   const buildHtml = () => {
     return generateReceiptHtml({
@@ -100,7 +113,7 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
       itemDiscount: itemDiscount,
       discount: effectiveDiscount,
       totalSavings: totalSavings,
-      tax: transaction.taxTotal || Number(totalGst),
+      tax: transaction.taxTotal !== undefined && transaction.taxTotal !== null ? transaction.taxTotal : gstAmt,
       total: displayAmount,
       paymentMethod: transaction.paymentMethod || 'UPI',
       splitDetails: transaction.splitDetails,
@@ -246,234 +259,156 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
           </div>
         </div>
 
-        {/* Simulated Structured Thermal Paper Bill with Alan Brand Logo */}
-        <div className="p-4 sm:p-5 overflow-y-auto bg-[#E2E8F0]/75 flex items-start justify-center max-h-[430px]">
+        {/* Simulated Thermal Paper Bill matching ALAN 58mm / 80mm layout */}
+        <div className="p-4 sm:p-5 overflow-y-auto bg-[#E2E8F0]/75 flex items-start justify-center max-h-[450px]">
           <div
-            className={`bg-white p-4 sm:p-5 shadow-lg border border-slate-300 rounded-md text-slate-950 transition-all ${
-              widthMm === 58 ? 'w-[258px] text-[10px]' : 'w-[350px] text-[11.5px]'
+            className={`bg-white p-4 sm:p-5 shadow-lg border border-slate-300 rounded-sm text-[#111111] transition-all ${
+              widthMm === 58 ? 'w-[244px] text-[10.5px]' : 'w-[340px] text-[12px]'
             }`}
           >
-            {/* 1. Centered Alan Logo & Brand Identity */}
-            <div className="text-center pb-2.5">
-              <div className="flex justify-center mb-1.5">
+            {/* 1. Centered Logo + SALES RECEIPT */}
+            <div className="text-center pb-1.5">
+              <div className="flex justify-center mb-1">
                 <img
                   src={alanLogoImg}
-                  alt="Alan Brand Logo"
-                  className={`${widthMm === 58 ? 'h-12' : 'h-16'} w-auto object-contain`}
+                  alt="ALAN"
+                  className={`${widthMm === 58 ? 'h-12' : 'h-14'} w-auto object-contain`}
                 />
               </div>
-              <div className="font-black text-[15px] tracking-wider text-black uppercase leading-tight">
-                {storeTitle}
-              </div>
-              <div className="text-[9px] font-extrabold tracking-[0.16em] text-slate-600 uppercase mt-0.5">
-                PREMIUM MENSWEAR STYLE
-              </div>
-              <div className="text-[10px] text-slate-600 mt-0.5 leading-snug">
-                {storeAddress}
-              </div>
-              <div className="text-[10px] text-slate-600">
-                Ph: {storePhone}
-              </div>
-              <div className="inline-block mt-1.5 px-2 py-0.5 border border-slate-900 rounded text-[9px] font-mono font-extrabold text-slate-900 tracking-wide">
-                GSTIN : {storeGstin}
+              <div className={`font-extrabold uppercase tracking-wider text-[#111111] ${widthMm === 58 ? 'text-[12px]' : 'text-[14px]'}`}>
+                SALES RECEIPT
               </div>
             </div>
 
-            {/* Structured Banner Divider */}
-            <div className="flex items-center gap-2 my-2">
-              <div className="flex-1 border-t-2 border-slate-900" />
-              <span className="px-2 py-0.5 border-2 border-slate-900 rounded text-[9px] font-black uppercase tracking-widest text-slate-900">
-                Cash Bill · Tax Invoice
-              </span>
-              <div className="flex-1 border-t-2 border-slate-900" />
+            <div className="border-t border-dashed border-[#222222] my-2" />
+
+            {/* 2. Metadata */}
+            <div className={`space-y-0.5 leading-snug ${widthMm === 58 ? 'text-[10px]' : 'text-[11.5px]'}`}>
+              <div>Invoice: {invoiceNum}</div>
+              <div>{paidTimestamp}</div>
+              <div>
+                Customer: {customerDisplay}
+                {transaction.customerPhone && transaction.customerPhone !== 'N/A'
+                  ? ` (${transaction.customerPhone})`
+                  : ''}
+              </div>
             </div>
 
-            {/* Rubber Stamp PAID */}
-            <div className="flex justify-center my-2">
-              <span className="inline-block px-3 py-0.5 text-[10px] font-black tracking-widest text-emerald-800 border-2 border-emerald-600 rounded bg-emerald-50 shadow-2xs">
-                ✔ PAID [{transaction.paymentMethod || 'UPI'}]
-              </span>
-            </div>
+            <div className="border-t border-dashed border-[#222222] my-2" />
 
-            {/* 2. Framed Bill Metadata Box */}
-            <div className="border border-slate-800 rounded-md p-2 mb-2.5 text-[10.5px] bg-slate-50/40 space-y-1">
-              <div className="flex justify-between items-baseline">
-                <span>
-                  <span className="font-extrabold">BILL NO:</span>{' '}
-                  <span className="font-mono font-black">{invoiceNum}</span>
-                </span>
-                <span className="font-mono text-[9.5px] text-slate-600">{paidTimestamp}</span>
-              </div>
-              <div className="border-t border-dashed border-slate-300 pt-1 flex justify-between items-baseline">
-                <span>
-                  <span className="font-extrabold">CUSTOMER:</span>{' '}
-                  <span className="font-bold">{transaction.customerName || 'Walk-in Customer'}</span>
-                </span>
-                {transaction.customerPhone && transaction.customerPhone !== 'N/A' && (
-                  <span className="font-mono text-[9.5px]">{transaction.customerPhone}</span>
-                )}
-              </div>
-              <div className="border-t border-dashed border-slate-300 pt-1 flex justify-between items-baseline text-[10px]">
-                <span>
-                  <span className="font-extrabold">CASHIER:</span> {transaction.cashierName || 'Admin'}
-                </span>
-                <span className="font-bold">ITEMS: {totalPcs} Pcs</span>
-              </div>
-              {transaction.customerName && transaction.customerName !== 'Walk-in Customer' && (
-                <div className="border-t border-dashed border-slate-300 pt-1 flex justify-between text-[9.5px] text-emerald-800 font-bold">
-                  <span>Loyalty Profile:</span>
-                  <span>Visit #{visitCount} • {loyaltyPoints} Pts</span>
-                </div>
-              )}
-            </div>
-
-            {/* 3. Itemized Structured Garment Table */}
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-y-2 border-slate-900 bg-slate-100 text-[9.5px] font-black uppercase text-slate-900">
-                  <th className="py-1.5 pr-1">Name</th>
-                  <th className="py-1.5 px-1 text-center">Pcs</th>
-                  <th className="py-1.5 px-1 text-right">MRP</th>
-                  <th className="py-1.5 px-1 text-right">Rate</th>
-                  <th className="py-1.5 pl-1 text-right">Amt</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-dotted divide-slate-300 text-[10.5px]">
+            {/* 3. Items (58mm stacked vs 80mm 3-column table) */}
+            {widthMm === 58 ? (
+              <div className="space-y-1.5 text-[10.5px]">
                 {lineItems.map((it: any, i: number) => (
-                  <tr key={i}>
-                    <td className="py-1.5 pr-1 font-bold text-slate-900">
-                      <div>{String(it.name).toUpperCase()}</div>
-                      {(it.size || it.barcode) && (
-                        <div className="text-[8.5px] text-slate-500 font-mono font-semibold">
-                          {it.size ? `Size: ${it.size}` : ''} {it.barcode ? `[${it.barcode}]` : ''}
-                        </div>
-                      )}
-                    </td>
-                    <td className="py-1.5 px-1 text-center align-top font-bold">{it.qty}</td>
-                    <td className="py-1.5 px-1 text-right align-top font-mono text-slate-500">
-                      {it.mrp}
-                    </td>
-                    <td className="py-1.5 px-1 text-right align-top font-mono">
-                      {Math.round(it.price)}
-                    </td>
-                    <td className="py-1.5 pl-1 text-right align-top font-mono font-extrabold text-slate-950">
-                      {Number(it.total).toFixed(2)}
-                    </td>
-                  </tr>
+                  <div key={i}>
+                    <div className="font-bold text-[#111111]">
+                      {it.name}
+                      {it.size ? ` (${it.size})` : ''}
+                    </div>
+                    <div className="flex justify-between tabular-nums text-[#222222]">
+                      <span>
+                        {it.qty} x {fmtAmt(it.price)}
+                      </span>
+                      <span>{fmtAmt(it.total)}</span>
+                    </div>
+                  </div>
                 ))}
-              </tbody>
-            </table>
-
-            {/* 4. Totals & Discount */}
-            <div className="border-t-2 border-slate-900 pt-1.5 mt-0.5 space-y-1 text-[10.5px]">
-              <div className="flex justify-between font-bold">
-                <span>TOTAL ({totalPcs} Pcs)</span>
-                <span className="font-mono">MRP ₹{Math.round(totalMrp)}</span>
               </div>
-              {effectiveDiscount > 0 && (
-                <div className="flex justify-between text-emerald-700 font-extrabold">
-                  <span>DISCOUNT / SAVED</span>
-                  <span className="font-mono">- ₹{effectiveDiscount}</span>
-                </div>
-              )}
-            </div>
-
-            {/* 5. Hero Grand Total Box */}
-            <div className="mt-2 border-2 border-slate-900 rounded-md p-2.5 bg-slate-50">
-              <div className="flex items-center justify-between">
-                <div>
-                  <span className="inline-block px-2 py-0.5 bg-slate-900 text-white rounded text-[9px] font-black uppercase tracking-wider">
-                    {transaction.paymentMethod || 'Cash'} Paid
-                  </span>
-                  <div className="text-[10px] font-mono font-bold text-slate-800 mt-1">
-                    Amt: ₹{Math.round(displayAmount)}
-                  </div>
-                </div>
-                <div className="text-right">
-                  <div className="text-[8.5px] font-black uppercase tracking-wider text-slate-500">
-                    Net Payable
-                  </div>
-                  <div className="text-xl font-black font-mono text-slate-950 leading-none">
-                    Rs.{Math.round(displayAmount)}
-                  </div>
-                </div>
-              </div>
-              <div className="mt-1.5 pt-1 border-t border-slate-200 flex justify-between text-[9px] font-bold text-slate-600">
-                <span>Inclusive of All Taxes.</span>
-                {totalSavings > 0 && (
-                  <span className="text-emerald-700">Saved ₹{Math.round(totalSavings)}</span>
-                )}
-              </div>
-            </div>
-
-            {transaction.couponCode && transaction.couponDiscount ? (
-              <div className="mt-2 p-2 bg-[#FAF6EE] border border-[#C89B62] rounded text-[10px] text-[#161210] space-y-0.5">
-                <div className="font-black uppercase tracking-wide border-b border-[#E5D3B3] pb-0.5">
-                  Coupon Applied
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-600">Coupon Code:</span>
-                  <span className="font-mono font-bold">{transaction.couponCode}</span>
-                </div>
-                {transaction.influencerName && (
-                  <div className="flex justify-between">
-                    <span className="text-slate-600">Influencer:</span>
-                    <span className="font-semibold">{transaction.influencerName}</span>
-                  </div>
-                )}
-                <div className="flex justify-between font-extrabold text-[#5C411C]">
-                  <span>Discount Saved:</span>
-                  <span className="font-mono">- ₹{Math.round(transaction.couponDiscount)}</span>
-                </div>
-              </div>
-            ) : null}
-
-            {claimedGift && (
-              <div className="mt-2 p-2 bg-gradient-to-r from-amber-50 to-[#FEF3C7] border border-amber-300 rounded text-[10px] text-amber-950 font-bold space-y-0.5">
-                <div className="flex items-center gap-1">
-                  <Gift className="h-3 w-3 text-amber-600 shrink-0" />
-                  <span>GIFT CLAIMED: {claimedGift}</span>
-                </div>
-                <div className="flex justify-between text-[9px] text-emerald-800 font-extrabold">
-                  <span>Price Minus: 100% OFF</span>
-                  <span>₹0.00 Net (FREE)</span>
-                </div>
-              </div>
+            ) : (
+              <table className="w-full text-left border-collapse text-[11.5px]">
+                <thead>
+                  <tr className="border-b border-dashed border-[#222222] font-bold">
+                    <th className="pb-1">Item</th>
+                    <th className="pb-1 text-center w-10">Qty</th>
+                    <th className="pb-1 text-right w-20">Amount</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {lineItems.map((it: any, i: number) => (
+                    <tr key={i}>
+                      <td className="py-1 pr-1 font-bold text-[#111111]">
+                        {it.name}
+                        {it.size ? <span className="font-normal text-[10px] text-slate-600"> ({it.size})</span> : ''}
+                      </td>
+                      <td className="py-1 text-center tabular-nums">{it.qty}</td>
+                      <td className="py-1 text-right tabular-nums">{fmtAmt(it.total)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             )}
 
-            {/* 6. GST Summary Box */}
-            <div className="mt-2 border border-dashed border-slate-500 rounded px-2 py-1.5 text-[9.5px] bg-white">
-              <div className="flex justify-between font-bold text-slate-800">
-                <span>5% Taxable Value:</span>
-                <span className="font-mono">Rs.{taxableValue}</span>
+            <div className="border-t border-dashed border-[#222222] my-2" />
+
+            {/* 4. Totals & Taxes */}
+            <div className={`space-y-1 tabular-nums ${widthMm === 58 ? 'text-[10px]' : 'text-[11.5px]'}`}>
+              <div className="flex justify-between">
+                <span>Subtotal</span>
+                <span>{fmtAmt(subtotalDisplay)}</span>
               </div>
-              <div className="flex justify-between text-slate-600 font-mono text-[9px]">
-                <span>CGST 2.50%: Rs.{halfGst}</span>
-                <span>SGST 2.50%: Rs.{halfGst}</span>
+              {transaction.couponCode && couponDiscount > 0 && (
+                <div className="flex justify-between">
+                  <span>
+                    Coupon {transaction.couponCode}
+                    {transaction.discountPercent ? ` (${transaction.discountPercent}%)` : ''}
+                  </span>
+                  <span>-{fmtAmt(couponDiscount)}</span>
+                </div>
+              )}
+              {extraDiscount > 0 && (
+                <div className="flex justify-between">
+                  <span>Discount</span>
+                  <span>-{fmtAmt(extraDiscount)}</span>
+                </div>
+              )}
+              <div className="flex justify-between">
+                <span>Taxable</span>
+                <span>{fmtAmt(taxableAmt)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span>GST 5%</span>
+                <span>{fmtAmt(gstAmt)}</span>
               </div>
             </div>
 
-            {/* 7. Bold Scannable Invoice Barcode */}
-            <div className="mt-3 pt-2 border-t border-dashed border-slate-400 flex flex-col items-center">
+            <div className="border-t border-dashed border-[#222222] my-2" />
+
+            {/* 5. Bold Centered TOTAL */}
+            <div className={`text-center font-black tracking-tight tabular-nums py-0.5 ${widthMm === 58 ? 'text-[17px]' : 'text-[21px]'}`}>
+              TOTAL ₹{fmtAmt(displayAmount)}
+            </div>
+
+            <div className="border-t border-dashed border-[#222222] my-2" />
+
+            {/* 6. Payment & Savings */}
+            <div className={`space-y-0.5 leading-snug tabular-nums ${widthMm === 58 ? 'text-[10px]' : 'text-[11.5px]'}`}>
+              <div>Payment: {transaction.paymentMethod || 'UPI'}</div>
+              <div>Paid ₹{fmtAmt(displayAmount)}</div>
+              {totalSavings > 0 && <div>You saved ₹{fmtAmt(totalSavings)}</div>}
+              {claimedGift && <div>Gift Claimed: {claimedGift} (FREE)</div>}
+            </div>
+
+            <div className="border-t border-dashed border-[#222222] my-2" />
+
+            {/* 7. Footer & Bold Scannable Barcode */}
+            <div className={`text-center leading-snug mb-2 ${widthMm === 58 ? 'text-[9.5px]' : 'text-[11px]'}`}>
+              <div>Thank you for shopping with us!</div>
+              <div>{settings?.receiptFooter || 'Keep this receipt for exchanges.'}</div>
+            </div>
+
+            <div className="flex flex-col items-center">
               <div
-                className="w-full max-w-[220px] flex justify-center [&>svg]:w-full [&>svg]:h-auto"
+                className={`w-full flex justify-center [&>svg]:w-full [&>svg]:h-auto ${widthMm === 58 ? 'max-w-[190px]' : 'max-w-[260px]'}`}
                 dangerouslySetInnerHTML={{
-                  __html: generateBarcodeSvg(invoiceNum, 220, 38, {
-                    showText: true,
-                    fontSize: 11,
-                    quietZoneModules: 6,
-                    letterSpacing: 1.5,
+                  __html: generateBarcodeSvg(invoiceNum, widthMm === 58 ? 200 : 265, widthMm === 58 ? 42 : 48, {
+                    showText: false,
+                    quietZoneModules: 4,
                   }),
                 }}
               />
-            </div>
-
-            {/* 8. Footer */}
-            <div className="text-center text-[10px] font-extrabold text-slate-800 mt-2">
-              நன்றி மீண்டும் வருக! Thank you for shopping with us.
-            </div>
-            <div className="text-center text-[8.5px] font-semibold text-slate-500 mt-1 pt-1 border-t border-slate-200">
-              {footerNotice}
+              <div className={`font-semibold tracking-wider mt-1 ${widthMm === 58 ? 'text-[12px]' : 'text-[14px]'}`}>
+                {invoiceNum}
+              </div>
             </div>
           </div>
         </div>
