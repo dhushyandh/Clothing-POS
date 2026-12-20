@@ -19,7 +19,7 @@ export interface BarcodeLabelConfig {
 }
 
 export function generateBarcodeTestHtml(config: BarcodeLabelConfig): string {
-  const brand = config.brandName || "ALAN MEN'S WEAR"
+  const brand = config.brandName || 'ALAN'
   const width = config.widthMm || 35
   const height = config.heightMm || 25
   const cols = config.labelsPerRow || 3

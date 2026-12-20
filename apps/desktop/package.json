@@ -13,7 +13,7 @@
   },
   "build": {
     "appId": "com.alanmenswear.pos",
-    "productName": "Alan Men's Wear POS",
+    "productName": "ALAN POS",
     "compression": "maximum",
     "directories": {
       "output": "release",
@@ -43,7 +43,7 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Alan Men's Wear POS",
+      "shortcutName": "ALAN POS",
       "installerIcon": "build/icon.ico",
       "uninstallerIcon": "build/icon.ico",
       "installerHeaderIcon": "build/icon.ico",

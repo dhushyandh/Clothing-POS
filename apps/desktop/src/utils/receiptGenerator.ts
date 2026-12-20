@@ -40,10 +40,11 @@ export interface ReceiptData {
   isPaid?: boolean
   paidAt?: string
   claimedGift?: string
-  rewardInfo?: {
-    campaignName: string
-    rewardCode: string
-    discountLabel?: string
+  couponInfo?: {
+    couponName: string
+    couponCode: string
+    influencerName?: string
+    discountPercent: number
     discountAmount: number
   }
   notes?: string
@@ -58,8 +59,8 @@ export function generateReceiptHtml(data: ReceiptData): string {
   const widthMm = is58 ? 58 : 80
 
   const logoSrc = data.logoUrl || ALAN_LOGO_DATA_URL
-  const storeTitle = data.storeName || "ALAN MEN'S WEAR"
-  const storeSubtitle = data.storeSubtitle || "PREMIUM MENSWEAR STYLE"
+  const storeTitle = data.storeName || 'ALAN'
+  const storeSubtitle = data.storeSubtitle || 'RETAIL STORE'
   const storeAddress = data.storeAddress || "Main Road, Commercial Center"
   const storePhone = data.storePhone || "+91 98400 98400"
   const gstin = data.gstin || "33AABCS1234F1Z5"
@@ -457,22 +458,24 @@ export function generateReceiptHtml(data: ReceiptData): string {
           </div>
         </div>
 
-        ${data.rewardInfo ? `
+        ${data.couponInfo ? `
           <div style="border: 1.5px solid #000; border-radius: 4px; padding: 4px 6px; margin: 5px 0; font-size: ${is58 ? '8px' : '9.2px'}; background: #fafafa;">
             <div class="bold" style="text-transform: uppercase; border-bottom: 1px dashed #444; padding-bottom: 2px; margin-bottom: 2px;">
-              ALAN REWARD REDEEMED (CONFIRMED)
+              COUPON APPLIED
             </div>
             <div style="display: flex; justify-content: space-between;">
-              <span>Campaign:</span>
-              <span class="bold">${data.rewardInfo.campaignName}</span>
+              <span>Coupon:</span>
+              <span class="mono bold">${data.couponInfo.couponCode} (${data.couponInfo.discountPercent}% OFF)</span>
             </div>
+            ${data.couponInfo.influencerName ? `
+              <div style="display: flex; justify-content: space-between;">
+                <span>Influencer:</span>
+                <span>${data.couponInfo.influencerName}</span>
+              </div>
+            ` : ''}
             <div style="display: flex; justify-content: space-between;">
-              <span>Reward Ref:</span>
-              <span class="mono bold">${data.rewardInfo.rewardCode}</span>
-            </div>
-            <div style="display: flex; justify-content: space-between;">
-              <span>Benefit (${data.rewardInfo.discountLabel || 'Promo'}):</span>
-              <span class="mono bold">- ₹${Math.round(data.rewardInfo.discountAmount)}</span>
+              <span>Coupon Discount:</span>
+              <span class="mono bold">- ₹${Math.round(data.couponInfo.discountAmount)}</span>
             </div>
             <div style="display: flex; justify-content: space-between; font-weight: 900; border-top: 1px dashed #444; margin-top: 2px; padding-top: 2px;">
               <span>Final Payable:</span>
@@ -562,8 +565,8 @@ export function generateReturnSlipHtml(record: any): string {
         <div class="center" style="margin-bottom: 4px;">
           <img src="${ALAN_LOGO_DATA_URL}" alt="Alan Logo" style="height: 18mm; width: auto; display: inline-block;" />
         </div>
-        <div class="center store-name">ALAN MEN'S WEAR</div>
-        <div class="center" style="font-size: 10px;">PREMIUM MENSWEAR STYLE</div>
+        <div class="center store-name">ALAN</div>
+        <div class="center" style="font-size: 10px;">RETAIL STORE</div>
         <div class="center voucher-title" style="border: 1.5px solid #000; padding: 2px 4px; border-radius: 3px;">RETURN & REFUND VOUCHER</div>
         <div class="dashed"></div>
         <div style="font-size: 11px;">
@@ -603,7 +606,7 @@ export function generateReturnSlipHtml(record: any): string {
           <span>Cashier: ________________</span>
         </div>
         <div class="center" style="margin-top: 12px; font-size: 10px;">
-          *** ALAN MEN'S WEAR • RETAIL POS ***
+          *** ALAN • RETAIL POS ***
         </div>
       </body>
     </html>
@@ -644,8 +647,8 @@ export function generateExchangeSlipHtml(record: any): string {
         <div class="center" style="margin-bottom: 4px;">
           <img src="${ALAN_LOGO_DATA_URL}" alt="Alan Logo" style="height: 18mm; width: auto; display: inline-block;" />
         </div>
-        <div class="center store-name">ALAN MEN'S WEAR</div>
-        <div class="center" style="font-size: 10px;">PREMIUM MENSWEAR STYLE</div>
+        <div class="center store-name">ALAN</div>
+        <div class="center" style="font-size: 10px;">RETAIL STORE</div>
         <div class="center voucher-title" style="border: 1.5px solid #000; padding: 2px 4px; border-radius: 3px;">GARMENT EXCHANGE VOUCHER</div>
         <div class="dashed"></div>
         <div style="font-size: 11px;">
@@ -689,7 +692,7 @@ export function generateExchangeSlipHtml(record: any): string {
           <span>Cashier: ________________</span>
         </div>
         <div class="center" style="margin-top: 12px; font-size: 10px;">
-          *** ALAN MEN'S WEAR • RETAIL POS ***
+          *** ALAN • RETAIL POS ***
         </div>
       </body>
     </html>

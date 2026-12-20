@@ -116,7 +116,7 @@ function renderBrowserHtml(isSuccess: boolean, message: string, title: string): 
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>${title} — Alan Men's Wear POS</title>
+  <title>${title} — ALAN POS</title>
   <style>
     * { box-sizing: border-box; }
     body {
@@ -193,7 +193,7 @@ function renderBrowserHtml(isSuccess: boolean, message: string, title: string): 
   <div class="card">
     <div class="icon-box">${iconSymbol}</div>
     <br>
-    <div class="brand-pill">ALAN MEN'S WEAR POS</div>
+    <div class="brand-pill">ALAN POS</div>
     <h1>${title}</h1>
     <p>${subtitle}</p>
     <div class="footer-note">Single Store Edition • Windows Terminal 01</div>

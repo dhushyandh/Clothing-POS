@@ -133,7 +133,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onTestPrint }) => {
           ...parsed,
           brandNameOnLabels:
             parsed.brandNameOnLabels && parsed.brandNameOnLabels.toUpperCase().includes('SIS QUBE')
-              ? "ALAN MEN'S WEAR"
+              ? 'ALAN'
               : parsed.brandNameOnLabels,
         }))
       }
@@ -222,7 +222,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onTestPrint }) => {
         const res = await (window as any).electronAPI.testPrintBarcodeLabels({
           printerName: storeForm.labelPrinterName || undefined,
           config: {
-            brandName: storeForm.brandNameOnLabels || "ALAN MEN'S WEAR",
+            brandName: storeForm.brandNameOnLabels || 'ALAN',
             widthMm: storeForm.labelWidthMm || 35,
             heightMm: storeForm.labelHeightMm || 25,
             labelsPerRow: storeForm.labelsPerRow || 3,
@@ -891,15 +891,43 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onTestPrint }) => {
                 />
               </div>
 
-              <div className="space-y-1 md:col-span-2">
-                <label className="font-bold text-slate-700">Store UPI ID (for Dynamic Bill Payment QR)</label>
+              <div className="space-y-1">
+                <label className="font-bold text-slate-700">Store UPI ID (for Bill Payment QR)</label>
                 <input
                   type="text"
                   value={storeForm.upiId || ''}
                   onChange={(e) => setStoreForm({ ...storeForm, upiId: e.target.value })}
-                  placeholder="e.g. alanmenswear@okaxis (used to auto-generate bill-amount UPI QR at checkout)"
+                  placeholder="e.g. alan@okaxis"
                   className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-xs text-[#17212B] outline-none focus:bg-white focus:border-[#12833C] transition"
                 />
+              </div>
+
+              <div className="space-y-1">
+                <label className="font-bold text-slate-700">Merchant Display Name (UPI) & High Discount Limit (%)</label>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={storeForm.merchantUpiName || 'ALAN'}
+                    onChange={(e) => setStoreForm({ ...storeForm, merchantUpiName: e.target.value })}
+                    placeholder="ALAN"
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-[#17212B] outline-none focus:bg-white"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={storeForm.requireOwnerAuthForDiscountAbove ?? 20}
+                    onChange={(e) =>
+                      setStoreForm({
+                        ...storeForm,
+                        requireOwnerAuthForDiscountAbove: Math.min(100, Math.max(0, Number(e.target.value || 0))),
+                      })
+                    }
+                    title="Require Owner PIN above this manual discount %"
+                    placeholder="Auth > %"
+                    className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono text-xs text-[#17212B] outline-none focus:bg-white"
+                  />
+                </div>
               </div>
 
               <div className="space-y-1 md:col-span-2">
@@ -1180,9 +1208,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ onTestPrint }) => {
               <label className="font-bold text-slate-700">Brand name on labels</label>
               <input
                 type="text"
-                value={storeForm.brandNameOnLabels || "ALAN MEN'S WEAR"}
+                value={storeForm.brandNameOnLabels || 'ALAN'}
                 onChange={(e) => setStoreForm({ ...storeForm, brandNameOnLabels: e.target.value })}
-                placeholder="e.g. ALAN MEN'S WEAR"
+                placeholder="e.g. ALAN"
                 className="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs text-[#17212B] font-bold outline-none focus:bg-white focus:border-[#0D1117] transition"
               />
             </div>

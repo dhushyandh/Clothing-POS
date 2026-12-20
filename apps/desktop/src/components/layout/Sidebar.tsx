@@ -18,7 +18,7 @@ import {
   X,
   ArrowRight,
   FileText,
-  QrCode,
+  Ticket,
 } from 'lucide-react'
 import logoImg from '../../assets/alan-logo-white.png'
 import winterDropImg from '../../assets/alan-winter-drop.jpg'
@@ -49,7 +49,7 @@ export const navItems: NavItem[] = [
   { id: 'vendors', label: 'Vendors', icon: Building2 },
   { id: 'customers', label: 'Customers', icon: Users },
   { id: 'gifts', label: 'Discounts & Offers', icon: Gift },
-  { id: 'qr-rewards', label: 'QR Rewards', icon: QrCode },
+  { id: 'influencers', label: 'Influencers', icon: Ticket },
   { id: 'returns', label: 'Returns & Exchange', icon: RotateCcw },
   { id: 'staff', label: 'Staff & Attendance', icon: CalendarCheck },
   { id: 'reports', label: 'Reports & Analytics', icon: BarChart3 },
@@ -79,7 +79,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             <div className="relative group cursor-pointer transition-transform duration-200 hover:scale-105">
               <img
                 src={logoImg}
-                alt="Alan Clothing"
+                alt="ALAN"
                 className={`object-contain drop-shadow-[0_4px_16px_rgba(0,0,0,0.75)] ${
                   isCollapsed ? 'h-10 w-10' : 'h-14 sm:h-16 w-auto'
                 }`}
@@ -101,7 +101,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         {(!isCollapsed || isMobileOpen) && (
           <div className="text-center mt-1.5 w-full animate-in fade-in duration-200">
             <div className="text-[14px] font-serif font-bold text-white tracking-wide">
-              Alan Clothing
+              ALAN
             </div>
             <div className="inline-block mt-1 px-2.5 py-0.5 rounded-md bg-[#2A211B] border border-[#3E3229] text-[10px] font-semibold tracking-wider text-[#E8C99B]">
               Retail POS System

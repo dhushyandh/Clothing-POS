@@ -29,16 +29,26 @@ export function generateSecureClaimToken(): string {
 }
 
 /**
- * Generates a readable human-reference reward code (non-guessable, unambiguous alphabet).
+ * Generates a cryptographically random, unambiguous 6-character exclusive coupon code (ALAN-XXXXXX).
  */
-export function generateRewardCode(): string {
+export function generateExclusiveCouponCode(): string {
   const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'
-  const bytes = crypto.randomBytes(8)
+  const bytes = crypto.randomBytes(6)
   let suffix = ''
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 6; i++) {
     suffix += alphabet[bytes[i] % alphabet.length]
   }
-  return `ALN-RW-${suffix}`
+  return `ALAN-${suffix}`
+}
+
+/**
+ * Normalizes a manual public or exclusive coupon code to trimmed uppercase.
+ */
+export function normalizeCouponCode(raw?: string | null): string {
+  return String(raw || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, '')
 }
 
 export function hashToken(token: string): string {

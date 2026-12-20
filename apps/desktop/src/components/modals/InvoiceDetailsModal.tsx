@@ -91,7 +91,7 @@ export const InvoiceDetailsModal: React.FC<InvoiceDetailsModalProps> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-300">
-                Alan Men's Wear • Terminal 01 • Cashier: {sale.cashierName}
+                ALAN • Terminal 01 • Cashier: {sale.cashierName}
               </p>
             </div>
           </div>

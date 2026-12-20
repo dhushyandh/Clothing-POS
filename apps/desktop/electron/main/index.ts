@@ -12,7 +12,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 process.env.APP_ROOT = app.isPackaged ? app.getAppPath() : path.join(__dirname, '..')
 
 // Set application name early so OS window manager and taskbar use the branded Alan identity
-app.name = "Alan Men's Wear POS"
+app.name = "ALAN POS"
 
 // Explicitly register Windows Application User Model ID so Windows Taskbar binds to Alan POS
 if (process.platform === 'win32') {
@@ -135,7 +135,7 @@ async function createWindow() {
     : (!appIcon.isEmpty() ? appIcon : undefined)
 
   win = new BrowserWindow({
-    title: "Alan Men's Wear — Point of Sale",
+    title: "ALAN — Point of Sale",
     icon: windowIcon,
     width: 1540,
     height: 960,
@@ -208,7 +208,7 @@ app.whenReady().then(() => {
     const widthMm = typeof payload === 'object' && payload?.widthMm ? payload.widthMm : 80
 
     const testHtml = generateReceiptHtml({
-      storeName: "ALAN MEN'S WEAR",
+      storeName: "ALAN",
       storeSubtitle: "PREMIUM MENSWEAR STYLE",
       storeAddress: "M.P.S. Salai, Opposite Old Bus Stand",
       storePhone: "+91 98400 98400",

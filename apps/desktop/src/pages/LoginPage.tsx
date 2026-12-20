@@ -108,7 +108,7 @@ export const LoginPage: React.FC = () => {
             <div className="relative w-32 h-32 mb-4 group cursor-pointer transition-transform duration-300 hover:scale-105">
               <img
                 src={logoImg}
-                alt="Alan Men's Wear Logo"
+                alt="ALAN Logo"
                 className="w-full h-full object-contain drop-shadow-[0_8px_20px_rgba(0,0,0,0.8)]"
               />
             </div>
@@ -116,7 +116,7 @@ export const LoginPage: React.FC = () => {
               Tailored Style. Precision POS.
             </h2>
             <p className="text-xs text-[#9CA3AF] mt-2 max-w-[260px] leading-relaxed">
-              High-performance Windows Point of Sale and inventory terminal for Alan Men's Wear.
+              High-performance Windows Point of Sale and inventory terminal for ALAN.
             </p>
           </div>
 
@@ -328,7 +328,7 @@ export const LoginPage: React.FC = () => {
 
           {/* Footer note */}
           <div className="text-center text-[10px] text-slate-400 pt-3">
-            Alan Men's Wear POS • Flagship Edition • Windows 10/11
+            ALAN POS • Flagship Edition • Windows 10/11
           </div>
         </div>
       </div>

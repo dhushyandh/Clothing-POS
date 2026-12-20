@@ -40,10 +40,12 @@ import {
   QrCode,
   ShieldCheck,
   AlertTriangle,
+  Ticket,
+  Lock,
 } from 'lucide-react'
 import { usePosStore, Product, ProductVariant, Customer, Sale } from '../stores/posStore'
 import { useAuthStore } from '../stores/authStore'
-import { rewardsApi } from '../services/api/apiClient'
+import { couponsApi } from '../services/api/apiClient'
 import { CopyableInvoice } from '../components/common/CopyableInvoice'
 import { openWhatsAppReceipt } from '../utils/whatsapp'
 import { playScanSuccessSound, playScanErrorSound } from '../utils/barcodeUtils'
@@ -51,9 +53,9 @@ import { ProductGarmentVisual } from '../components/pos/ProductGarmentVisual'
 import { BarcodeLabelPrintModal } from '../components/modals/BarcodeLabelPrintModal'
 import { ClaimGiftModal } from '../components/modals/ClaimGiftModal'
 import {
-  RewardScannerModal,
-  type ActiveRewardReservation,
-} from '../components/modals/RewardScannerModal'
+  ApplyCouponModal,
+  type AppliedCouponDetails,
+} from '../components/modals/ApplyCouponModal'
 import giftBoxImg from '../assets/gift-box.png'
 import alanLogoImg from '../assets/alan-logo.png'
 import { toast } from 'sonner'
@@ -96,7 +98,7 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
     updateSettings,
   } = usePosStore()
 
-  const { serverAuthenticated } = useAuthStore()
+  const { serverAuthenticated, currentUser } = useAuthStore()
   const [barcodeInput, setBarcodeInput] = useState('')
   const [searchQuery, setSearchQuery] = useState('')
   const [selectedCategory, setSelectedCategory] = useState<string>('all')
@@ -144,18 +146,21 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
   const [amountTendered, setAmountTendered] = useState<number>(0)
   const [splitDetails, setSplitDetails] = useState({ cash: 0, upi: 0, card: 0 })
   const [selectedGift, setSelectedGift] = useState<string>('')
-  const [sendWhatsAppOnComplete, setSendWhatsAppOnComplete] = useState<boolean>(true)
 
-  // ALAN QR Reward Checkout Reservation State
-  const [checkoutSessionId, setCheckoutSessionId] = useState<string>(() => `pos-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`)
-  const [isRewardScannerOpen, setIsRewardScannerOpen] = useState(false)
-  const [activeReward, setActiveReward] = useState<ActiveRewardReservation | null>(null)
-  const [rewardValidationError, setRewardValidationError] = useState<string | null>(null)
-  const [dmVerifiedByCashier, setDmVerifiedByCashier] = useState(false)
+  // ALAN Coupon, Custom Discount Auth & UPI Verification State
+  const [isApplyCouponOpen, setIsApplyCouponOpen] = useState(false)
+  const [appliedCoupon, setAppliedCoupon] = useState<AppliedCouponDetails | null>(null)
+  const [couponValidationError, setCouponValidationError] = useState<string | null>(null)
   const [isProcessingPayment, setIsProcessingPayment] = useState(false)
-  const [redeemIdempotencyKey, setRedeemIdempotencyKey] = useState<string>('')
+  const [checkoutIdempotencyKey, setCheckoutIdempotencyKey] = useState<string>('')
   const [upiQrDataUrl, setUpiQrDataUrl] = useState<string>('')
+  const [upiConfirmedByCashier, setUpiConfirmedByCashier] = useState<boolean>(false)
   const [inlineUpiId, setInlineUpiId] = useState<string>('')
+  const [customDiscountInput, setCustomDiscountInput] = useState<number>(0)
+  const [discountAuthorizedBy, setDiscountAuthorizedBy] = useState<string | null>(null)
+  const [ownerSecretInput, setOwnerSecretInput] = useState<string>('')
+  const [ownerAuthError, setOwnerAuthError] = useState<string>('')
+  const [verifyingOwner, setVerifyingOwner] = useState<boolean>(false)
 
   const barcodeInputRef = useRef<HTMLInputElement>(null)
 
@@ -226,28 +231,35 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
     }
   }, [lastScannedCartKey])
 
-  // Financial Calculations
+  // Financial Calculations (supports 1-100% custom discount, coupon & zero-value invoices)
   const subtotal = activeCart.reduce((sum, item) => sum + item.unitPrice * item.qty, 0)
   const itemDiscountTotal = activeCart.reduce((sum, item) => sum + item.discountAmount * item.qty, 0)
   const netBeforeBillDiscount = Math.max(0, subtotal - itemDiscountTotal - voucherDiscountAmount)
-  const billDiscountAmount = (netBeforeBillDiscount * billDiscountPercent) / 100
-  const taxableAmount = netBeforeBillDiscount - billDiscountAmount
+  const billDiscountAmount = Number(((netBeforeBillDiscount * billDiscountPercent) / 100).toFixed(2))
+  const netAfterManual = Math.max(0, netBeforeBillDiscount - billDiscountAmount)
+  const couponDiscountAmount =
+    appliedCoupon && !couponValidationError
+      ? Math.min(netAfterManual, appliedCoupon.discountAmountRupees)
+      : 0
+  const taxableAmount = Math.max(0, netAfterManual - couponDiscountAmount)
 
-  const taxTotal = activeCart.reduce((acc, item) => {
+  const rawTaxTotal = activeCart.reduce((acc, item) => {
     if (item.product.id.startsWith('gift-')) return acc
     const itemNet = (item.unitPrice - item.discountAmount) * item.qty
     return acc + (itemNet * item.product.gstPercent) / 100
   }, 0)
+  const taxScale = Math.max(0, Math.min(1, taxableAmount / Math.max(1, subtotal - itemDiscountTotal)))
+  const taxTotal = Number((rawTaxTotal * taxScale).toFixed(2))
 
-  const rewardDiscountAmount = activeReward && !rewardValidationError ? activeReward.discountAppliedRupees : 0
-  const calculatedTotal = Math.max(0, taxableAmount + taxTotal - rewardDiscountAmount)
+  const calculatedTotal = Math.max(0, taxableAmount + taxTotal)
   const grandTotal = settings.roundingEnabled ? Math.round(calculatedTotal) : Number(calculatedTotal.toFixed(2))
 
   const totalItemsCount = activeCart.length
   const totalQuantityCount = activeCart.reduce((sum, item) => sum + item.qty, 0)
-  const totalSavings = itemDiscountTotal + billDiscountAmount + voucherDiscountAmount + rewardDiscountAmount
+  const totalSavings =
+    itemDiscountTotal + billDiscountAmount + voucherDiscountAmount + couponDiscountAmount
 
-  // Generate dynamic UPI QR with exact bill amount when UPI payment is selected
+  // Generate dynamic UPI QR with exact bill amount & invoice reference when UPI payment is selected
   useEffect(() => {
     const activeUpi = (settings.upiId || '').trim()
     const amountDue =
@@ -262,65 +274,47 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
       return
     }
 
-    const upiUri = `upi://pay?pa=${encodeURIComponent(activeUpi)}&pn=${encodeURIComponent('ALAN')}&am=${amountDue.toFixed(2)}&cu=INR&tn=${encodeURIComponent(`ALAN Bill`)}`
-    QRCode.toDataURL(upiUri, { width: 180, margin: 1, errorCorrectionLevel: 'M' })
+    const invRef = `${settings.invoicePrefix}${String(usePosStore.getState().sales.length + 4329).padStart(6, '0')}`
+    const merchantName = settings.merchantUpiName || 'ALAN'
+    const upiUri = `upi://pay?pa=${encodeURIComponent(activeUpi)}&pn=${encodeURIComponent(merchantName)}&am=${amountDue.toFixed(2)}&cu=INR&tn=${encodeURIComponent(invRef)}`
+    QRCode.toDataURL(upiUri, { width: 200, margin: 1, errorCorrectionLevel: 'M' })
       .then((url) => setUpiQrDataUrl(url))
       .catch(() => setUpiQrDataUrl(''))
-  }, [isPaymentModalOpen, paymentMethod, grandTotal, splitDetails.upi, settings.upiId])
+  }, [isPaymentModalOpen, paymentMethod, grandTotal, splitDetails.upi, settings.upiId, settings.merchantUpiName, settings.invoicePrefix])
 
-  // Revalidate reserved QR reward whenever cart, discounts, or customer change
+  // Revalidate applied coupon read-only whenever cart, discount, or customer changes (never consumes coupon)
   useEffect(() => {
-    if (!activeReward) return
+    if (!appliedCoupon) return
     const timer = setTimeout(async () => {
       try {
-        const res = await rewardsApi.revalidateReward({
-          reservationId: activeReward.reservationId,
-          sessionId: checkoutSessionId,
+        const res = await couponsApi.validateCoupon({
+          couponCode: appliedCoupon.couponCode,
           cartItems: activeCart.map((i) => ({
             productId: i.product.id,
-            categoryId: i.product.categoryId,
             unitPrice: i.unitPrice,
             discountAmount: i.discountAmount,
             qty: i.qty,
             gstPercent: i.product.gstPercent,
           })),
-          billDiscountPercent,
-          hasGiftOrVoucherInCart: Boolean(claimedGift || voucherDiscountAmount > 0),
+          manualDiscountPercent: billDiscountPercent,
+          hasGiftOrVoucher: Boolean(claimedGift || voucherDiscountAmount > 0),
           customerId: selectedCustomer?.id || null,
           customerPhone: selectedCustomer?.phone || inlinePhone || null,
         })
 
-        if (res?.reservationExpired) {
-          setActiveReward(null)
-          setRewardValidationError(null)
-          toast.warning(res.error || 'Reward reservation expired. Please re-scan QR.')
-          return
-        }
-        if (res?.success) {
-          if (res.eligible) {
-            setRewardValidationError(null)
-            setActiveReward((prev) =>
-              prev
-                ? {
-                    ...prev,
-                    discountAppliedPaise: res.discountAppliedPaise,
-                    discountAppliedRupees: res.discountAppliedRupees,
-                    eligibleSubtotalRupees: res.eligibleSubtotalRupees,
-                  }
-                : null
-            )
-          } else {
-            setRewardValidationError(res.error || 'Cart no longer qualifies for this reward.')
-          }
+        if (res?.success && res.coupon) {
+          setCouponValidationError(null)
+          setAppliedCoupon(res.coupon)
+        } else {
+          setCouponValidationError(res?.error || 'Coupon is no longer eligible for this bill.')
         }
       } catch {
-        setRewardValidationError('Unable to verify reward with server right now.')
+        setCouponValidationError('Coupon validation server unreachable.')
       }
     }, 250)
     return () => clearTimeout(timer)
   }, [
-    activeReward?.reservationId,
-    checkoutSessionId,
+    appliedCoupon?.couponCode,
     activeCart,
     billDiscountPercent,
     voucherDiscountAmount,
@@ -330,23 +324,12 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
     inlinePhone,
   ])
 
-  const handleReleaseReward = async (reason = 'Removed by cashier') => {
-    if (!activeReward) return
-    const toRelease = activeReward
-    setActiveReward(null)
-    setRewardValidationError(null)
-    setDmVerifiedByCashier(false)
-    setRedeemIdempotencyKey('')
-    try {
-      await rewardsApi.releaseReward({
-        reservationId: toRelease.reservationId,
-        sessionId: checkoutSessionId,
-        reason,
-      })
-      toast.info(`Released reward ${toRelease.rewardCode}`)
-    } catch {
-      // silent release
-    }
+  const handleRemoveCoupon = () => {
+    const code = appliedCoupon?.couponCode
+    setAppliedCoupon(null)
+    setCouponValidationError(null)
+    setCheckoutIdempotencyKey('')
+    if (code) toast.info(`Removed coupon ${code}`)
   }
 
   // Find eligible free gifts based on grand total
@@ -538,17 +521,21 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
     return matchesCat && matchesSearch && p.status === 'active'
   })
 
-  // Handle final checkout (Atomic Server Transaction when ALAN QR Reward attached)
+  // Handle final checkout (Atomic Server Transaction when ALAN Coupon attached)
   const handleConfirmPayment = async () => {
     if (activeCart.length === 0 || isProcessingPayment) return
 
-    if (activeReward && rewardValidationError) {
-      toast.error(rewardValidationError)
-      return
-    }
-
     setIsProcessingPayment(true)
     try {
+      if (appliedCoupon && couponValidationError) {
+        toast.error(couponValidationError)
+        return
+      }
+      if (grandTotal > 0 && paymentMethod === 'UPI' && !upiConfirmedByCashier) {
+        toast.error('Please verify actual UPI payment receipt before finalizing the invoice.')
+        return
+      }
+
       let currentCustomer = selectedCustomer
       const digits = inlinePhone.replace(/\D/g, '')
 
@@ -568,18 +555,18 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
         }
       }
 
-      if (activeReward) {
+      const effectiveMethod = grandTotal === 0 ? 'Zero-Value Invoice' : paymentMethod
+
+      if (appliedCoupon) {
         if (!serverAuthenticated) {
-          toast.error('Online server authentication required for ALAN QR reward redemption.')
+          toast.error('Coupon validation service unavailable. Restricted coupons cannot be redeemed offline.')
           return
         }
 
         const idemKey =
-          redeemIdempotencyKey ||
-          `idem-${checkoutSessionId}-${currentInvoiceNo}-${Date.now()}`
-        if (!redeemIdempotencyKey) setRedeemIdempotencyKey(idemKey)
+          checkoutIdempotencyKey || `cpn-${currentInvoiceNo}-${Date.now()}`
+        if (!checkoutIdempotencyKey) setCheckoutIdempotencyKey(idemKey)
 
-        const customerPhoneForSale = currentCustomer?.phone || digits || undefined
         const salePayload = {
           id: `sale-${Date.now()}`,
           invoiceNo: currentInvoiceNo,
@@ -587,12 +574,13 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
           date: `Today, ${new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })}`,
           customerId: currentCustomer?.id || null,
           customerName: currentCustomer?.name || inlineName.trim() || 'Walk-in Customer',
-          customerPhone: customerPhoneForSale || null,
-          billDiscountPercent,
+          customerPhone: currentCustomer?.phone || digits || null,
+          manualDiscountPercent: billDiscountPercent,
+          discountAuthorizedBy: discountAuthorizedBy || (billDiscountPercent > 0 && currentUser?.role === 'Admin' ? currentUser.name : null),
           voucherDiscountAmount,
           roundingEnabled: settings.roundingEnabled,
-          paymentMethod,
-          splitDetails: paymentMethod === 'Split' ? splitDetails : undefined,
+          paymentMethod: effectiveMethod,
+          splitDetails: paymentMethod === 'Split' && grandTotal > 0 ? splitDetails : undefined,
           claimedGift: selectedGift || claimedGift?.name || null,
           notes: billNotes || null,
           customerVisitsCount: currentCustomer ? (currentCustomer.totalVisits || 0) + 1 : 1,
@@ -604,7 +592,6 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
               : i.product.name,
             variantId: i.selectedVariant?.id,
             variantSize: i.selectedVariant?.size,
-            categoryId: i.product.categoryId,
             sku: i.product.sku,
             barcode: i.barcodeSnapshot,
             price: i.unitPrice,
@@ -617,80 +604,82 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
           })),
         }
 
-        let redeemRes: any
+        let res: any
         try {
-          redeemRes = await rewardsApi.redeemRewardAndCheckout({
+          res = await couponsApi.checkoutWithCoupon({
             idempotencyKey: idemKey,
-            reservationId: activeReward.reservationId,
-            sessionId: checkoutSessionId,
-            dmVerifiedByCashier,
+            couponCode: appliedCoupon.couponCode,
             sale: salePayload,
           })
         } catch {
-          toast.error('Internet connection lost. Reward sale was NOT completed; please retry.')
+          toast.error('Connection failed. Invoice not finalized and coupon remains unused.')
           return
         }
 
-        if (!redeemRes?.success || !redeemRes.redemption) {
-          toast.error(redeemRes?.error || 'Reward redemption rejected by server.')
+        if (!res?.success || !res.checkout) {
+          toast.error(res?.error || 'Coupon redemption rejected by server.')
           return
         }
 
-        const r = redeemRes.redemption
+        const cOut = res.checkout
         const sale = completeCheckout({
-          method: paymentMethod,
-          splitDetails: paymentMethod === 'Split' ? splitDetails : undefined,
+          method: effectiveMethod as any,
+          splitDetails: paymentMethod === 'Split' && grandTotal > 0 ? splitDetails : undefined,
           giftAllocated: selectedGift || undefined,
           notes: billNotes || undefined,
-          rewardOverride: {
-            rewardCode: r.rewardCode,
-            campaignId: r.campaignId,
-            campaignName: r.campaignName,
-            discountLabel: r.discountLabel,
-            discountAppliedRupees: r.discountAppliedRupees,
-            grandTotalRupees: r.grandTotalRupees,
-            totalSavingsRupees: r.totalSavingsRupees,
+          discountAuthorizedBy: discountAuthorizedBy || undefined,
+          couponOverride: {
+            couponId: cOut.couponId,
+            couponCode: cOut.couponCode,
+            couponName: cOut.couponName,
+            influencerId: cOut.influencerId,
+            influencerName: cOut.influencerName,
+            discountPercent: cOut.discountPercent,
+            couponDiscountRupees: cOut.couponDiscountRupees,
+            manualDiscountPercent: cOut.manualDiscountPercent,
+            discountAuthorizedBy: discountAuthorizedBy,
+            subtotalRupees: cOut.subtotalRupees,
+            taxRupees: cOut.taxRupees,
+            grandTotalRupees: cOut.grandTotalRupees,
+            totalSavingsRupees: cOut.totalSavingsRupees,
+            totalBillDiscountRupees: cOut.totalBillDiscountRupees,
             serverPersisted: true,
           },
         })
 
-        setActiveReward(null)
-        setRewardValidationError(null)
-        setDmVerifiedByCashier(false)
-        setRedeemIdempotencyKey('')
-        setCheckoutSessionId(`pos-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`)
+        setAppliedCoupon(null)
+        setCouponValidationError(null)
+        setCheckoutIdempotencyKey('')
+        setDiscountAuthorizedBy(null)
+        setUpiConfirmedByCashier(false)
         setIsPaymentModalOpen(false)
-
-        if (sendWhatsAppOnComplete && customerPhoneForSale && customerPhoneForSale !== '9999999999') {
-          openWhatsAppReceipt(sale, customerPhoneForSale)
-        }
-
         setCompletedSale(sale)
         handleClearCustomer()
         setBillNotes('')
-        toast.success(`Completed Reward Sale • ${sale.invoiceNo} (${r.rewardCode})`)
+        toast.success(`Invoice finalized • ${sale.invoiceNo} (Coupon: ${cOut.couponCode})`)
         return
       }
 
-      // Standard Offline/Online Billing Checkout (No QR reward)
+      // Standard Checkout (including zero-value 100% manual discount invoices)
       const sale = completeCheckout({
-        method: paymentMethod,
-        splitDetails: paymentMethod === 'Split' ? splitDetails : undefined,
+        method: effectiveMethod as any,
+        splitDetails: paymentMethod === 'Split' && grandTotal > 0 ? splitDetails : undefined,
         giftAllocated: selectedGift || undefined,
         notes: billNotes || undefined,
+        discountAuthorizedBy: discountAuthorizedBy || undefined,
       })
 
+      setDiscountAuthorizedBy(null)
+      setUpiConfirmedByCashier(false)
       setIsPaymentModalOpen(false)
-
-      const customerPhone = currentCustomer?.phone || (selectedCustomer as any)?.phone || digits
-      if (sendWhatsAppOnComplete && customerPhone && customerPhone !== '9999999999') {
-        openWhatsAppReceipt(sale, customerPhone)
-      }
-
       setCompletedSale(sale)
       handleClearCustomer()
       setBillNotes('')
-      toast.success(`Completed Sale • ${sale.invoiceNo}`)
+      toast.success(
+        sale.grandTotal === 0
+          ? `Zero-Value Invoice Completed • ${sale.invoiceNo}`
+          : `Completed Sale • ${sale.invoiceNo}`
+      )
     } finally {
       setIsProcessingPayment(false)
     }
@@ -1226,12 +1215,13 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
                 <button
                   type="button"
                   onClick={() => {
-                    if (activeCart.length === 0 && !activeReward) return
-                    if (activeReward) handleReleaseReward('Cart cleared by cashier')
+                    if (activeCart.length === 0 && !appliedCoupon) return
+                    handleRemoveCoupon()
+                    setDiscountAuthorizedBy(null)
                     clearCart()
                     toast.info('Cart cleared')
                   }}
-                  disabled={activeCart.length === 0 && !activeReward}
+                  disabled={activeCart.length === 0 && !appliedCoupon}
                   className="flex items-center gap-1 px-2.5 sm:px-3 py-1 bg-white border border-rose-200 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50 transition cursor-pointer disabled:opacity-40"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
@@ -1555,20 +1545,27 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
               <div className="col-span-1 sm:col-span-4 grid grid-cols-4 sm:flex sm:flex-col justify-between gap-1 sm:gap-1.5">
                 <button
                   type="button"
-                  onClick={() => setIsDiscountModalOpen(true)}
+                  onClick={() => {
+                    setCustomDiscountInput(billDiscountPercent)
+                    setOwnerSecretInput('')
+                    setOwnerAuthError('')
+                    setIsDiscountModalOpen(true)
+                  }}
                   className="flex items-center justify-center sm:justify-start gap-1 sm:gap-1.5 p-1.5 sm:px-2.5 sm:py-1.5 bg-[#F8FAFC] hover:bg-slate-100 border border-[#E7E9ED] rounded-xl text-[10px] sm:text-[11px] font-bold text-slate-700 transition cursor-pointer"
                 >
-                  <Percent className="h-3 sm:h-3.5 w-3 sm:w-3.5 text-[#12833C]" />
-                  <span className="truncate">Disc %</span>
+                  <Percent className="h-3 sm:h-3.5 w-3 sm:w-3.5 text-[#8A652F]" />
+                  <span className="truncate">Discount %</span>
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => setIsDiscountModalOpen(true)}
-                  className="flex items-center justify-center sm:justify-start gap-1 sm:gap-1.5 p-1.5 sm:px-2.5 sm:py-1.5 bg-[#F8FAFC] hover:bg-slate-100 border border-[#E7E9ED] rounded-xl text-[10px] sm:text-[11px] font-bold text-slate-700 transition cursor-pointer"
+                  onClick={() => setIsApplyCouponOpen(true)}
+                  disabled={activeCart.length === 0}
+                  className="flex items-center justify-center sm:justify-start gap-1 sm:gap-1.5 p-1.5 sm:px-2.5 sm:py-1.5 bg-[#161210] hover:bg-[#231D19] text-[#E8C99B] border border-[#C89B62]/50 rounded-xl text-[10px] sm:text-[11px] font-bold transition cursor-pointer disabled:opacity-40"
+                  title="Apply Influencer or Exclusive Coupon"
                 >
-                  <Tag className="h-3 sm:h-3.5 w-3 sm:w-3.5 text-[#12833C]" />
-                  <span className="truncate">Disc ₹</span>
+                  <Ticket className="h-3 sm:h-3.5 w-3 sm:w-3.5 text-[#E8C99B] shrink-0" />
+                  <span className="truncate">Apply Coupon</span>
                 </button>
 
                 <button
@@ -1580,7 +1577,7 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
                   <Gift className="h-3 sm:h-3.5 w-3 sm:w-3.5 text-[#C9A45A]" />
                   <span className="truncate">Gift</span>
                   {claimedGift && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse shrink-0" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0" />
                   )}
                 </button>
 
@@ -1591,17 +1588,6 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
                 >
                   <StickyNote className="h-3 sm:h-3.5 w-3 sm:w-3.5 text-slate-500" />
                   <span className="truncate">Notes</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setIsRewardScannerOpen(true)}
-                  disabled={activeCart.length === 0}
-                  className="flex items-center justify-center sm:justify-start gap-1 sm:gap-1.5 p-1.5 sm:px-2.5 sm:py-1.5 bg-[#161210] hover:bg-[#231D18] text-[#E8C99B] border border-[#C89B62]/50 rounded-xl text-[10px] sm:text-[11px] font-bold transition cursor-pointer disabled:opacity-40"
-                  title="Scan customer's dynamic ALAN Instagram/Campaign Reward QR"
-                >
-                  <QrCode className="h-3 sm:h-3.5 w-3 sm:w-3.5 text-[#E8C99B] shrink-0" />
-                  <span className="truncate">Scan Reward QR</span>
                 </button>
               </div>
 
@@ -1614,44 +1600,40 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
                   </span>
                 </div>
 
-                <div className="flex justify-between items-center text-emerald-700">
-                  <span className="font-medium">Discount</span>
-                  <span className="font-mono font-bold">
-                    - ₹{totalSavings.toFixed(0)}
+                <div className="flex justify-between items-center text-slate-800">
+                  <span className="font-medium">
+                    Discount {billDiscountPercent > 0 ? `(${billDiscountPercent}%)` : ''}
+                  </span>
+                  <span className="font-mono font-bold text-[#8A652F]">
+                    - ₹{totalSavings.toFixed(2)}
                   </span>
                 </div>
 
-                {activeReward && (
+                {appliedCoupon && (
                   <div className="p-2 rounded-xl bg-[#FAF6EE] border border-[#C89B62]/60 text-[11px] space-y-1">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-bold text-[#161210] truncate">
-                        {activeReward.campaignName} ({activeReward.rewardCode})
+                        {appliedCoupon.couponName} ({appliedCoupon.couponCode})
                       </span>
                       <button
                         type="button"
-                        onClick={() => handleReleaseReward('Cashier removed reward')}
+                        onClick={handleRemoveCoupon}
                         className="text-rose-600 hover:underline font-bold shrink-0 cursor-pointer"
                       >
                         Remove
                       </button>
                     </div>
-                    <div className="flex items-center justify-between text-emerald-800 font-bold">
-                      <span>{activeReward.discountLabel} • {activeReward.holderName}</span>
-                      <span className="font-mono">- ₹{rewardDiscountAmount.toFixed(2)}</span>
+                    <div className="flex items-center justify-between text-[#5C411C] font-bold">
+                      <span>
+                        {appliedCoupon.discountPercent}% OFF
+                        {appliedCoupon.influencerName ? ` • ${appliedCoupon.influencerName}` : ''}
+                      </span>
+                      <span className="font-mono">- ₹{couponDiscountAmount.toFixed(2)}</span>
                     </div>
-                    <label className="flex items-center gap-1.5 text-[10px] text-slate-700 pt-0.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={dmVerifiedByCashier}
-                        onChange={(e) => setDmVerifiedByCashier(e.target.checked)}
-                        className="rounded"
-                      />
-                      <span>Instagram DM verified (recommended for unfamiliar claim)</span>
-                    </label>
-                    {rewardValidationError && (
+                    {couponValidationError && (
                       <div className="flex items-center gap-1 text-rose-700 font-bold pt-0.5">
                         <AlertTriangle className="h-3 w-3 shrink-0" />
-                        <span>{rewardValidationError}</span>
+                        <span>{couponValidationError}</span>
                       </div>
                     )}
                   </div>
@@ -1904,101 +1886,119 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
                 )}
               </div>
 
-              {/* Payment Mode Selector */}
-              <div>
-                <label className="text-xs font-bold text-slate-700 block mb-1.5">
-                  Payment Mode
-                </label>
-                <div className="grid grid-cols-4 gap-2">
-                  {[
-                    { mode: 'Cash', icon: Banknote },
-                    { mode: 'UPI', icon: Smartphone },
-                    { mode: 'Card', icon: CreditCard },
-                    { mode: 'Split', icon: Layers },
-                  ].map(({ mode, icon: Icon }) => (
-                    <button
-                      key={mode}
-                      onClick={() => setPaymentMethod(mode as any)}
-                      className={`py-2.5 px-2 rounded-2xl border flex flex-col items-center justify-center gap-1 text-xs font-bold transition cursor-pointer active:scale-95 ${
-                        paymentMethod === mode
-                          ? 'bg-emerald-gradient text-white border-[#12833C] shadow-md'
-                          : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                      }`}
-                    >
-                      <Icon className="h-4 w-4" />
-                      <span>{mode}</span>
-                    </button>
-                  ))}
+              {/* Payment Mode Selector (Skipped on Zero-Value ₹0 Invoices) */}
+              {grandTotal === 0 ? (
+                <div className="p-4 rounded-2xl bg-[#FAF6EE] border border-[#C89B62] text-center space-y-1 text-xs">
+                  <div className="font-extrabold text-[#161210]">Zero-Value Invoice (100% Discount)</div>
+                  <p className="text-slate-600">
+                    No payment transaction required. Confirm below to finalize invoice <strong>{currentInvoiceNo}</strong>.
+                  </p>
                 </div>
-              </div>
-
-              {/* Dynamic Bill Amount UPI QR Box */}
-              {(paymentMethod === 'UPI' || (paymentMethod === 'Split' && splitDetails.upi > 0)) && (
-                <div className="p-3 rounded-2xl bg-[#FAF6EE] border border-[#C89B62]/50 flex items-center gap-3.5 text-xs">
-                  {settings.upiId ? (
-                    <>
-                      {upiQrDataUrl ? (
-                        <img
-                          src={upiQrDataUrl}
-                          alt="Bill Amount UPI QR"
-                          className="w-24 h-24 rounded-xl bg-white p-1 border border-slate-200 shrink-0"
-                        />
-                      ) : null}
-                      <div className="space-y-1 min-w-0">
-                        <div className="font-extrabold text-[#161210]">
-                          Scan to Pay Exact Bill Amount
-                        </div>
-                        <div className="text-base font-black font-mono text-[#12833C]">
-                          ₹{(paymentMethod === 'Split' ? splitDetails.upi : grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                        </div>
-                        <div className="text-[11px] font-mono text-slate-600 truncate">
-                          UPI: {settings.upiId}
-                        </div>
-                      </div>
-                    </>
-                  ) : (
-                    <div className="w-full space-y-2">
-                      <div className="font-bold text-[#161210]">
-                        Set Store UPI ID once to auto-generate bill QR:
-                      </div>
-                      <div className="flex gap-2">
-                        <input
-                          type="text"
-                          value={inlineUpiId}
-                          onChange={(e) => setInlineUpiId(e.target.value)}
-                          placeholder="e.g. alan@okaxis"
-                          className="flex-1 px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-mono text-xs outline-none"
-                        />
+              ) : (
+                <>
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 block mb-1.5">
+                      Payment Mode
+                    </label>
+                    <div className="grid grid-cols-4 gap-2">
+                      {[
+                        { mode: 'Cash', icon: Banknote },
+                        { mode: 'UPI', icon: Smartphone },
+                        { mode: 'Card', icon: CreditCard },
+                        { mode: 'Split', icon: Layers },
+                      ].map(({ mode, icon: Icon }) => (
                         <button
+                          key={mode}
                           type="button"
                           onClick={() => {
-                            if (!inlineUpiId.trim()) return
-                            updateSettings({ upiId: inlineUpiId.trim() })
-                            toast.success('Store UPI ID saved')
+                            setPaymentMethod(mode as any)
+                            setUpiConfirmedByCashier(false)
                           }}
-                          className="px-3 py-1.5 rounded-lg bg-[#161210] text-[#E8C99B] font-bold cursor-pointer"
+                          className={`py-2.5 px-2 rounded-2xl border flex flex-col items-center justify-center gap-1 text-xs font-bold transition cursor-pointer active:scale-95 ${
+                            paymentMethod === mode
+                              ? 'bg-[#161210] text-[#E8C99B] border-[#161210] shadow-md'
+                              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
+                          }`}
                         >
-                          Save
+                          <Icon className="h-4 w-4" />
+                          <span>{mode}</span>
                         </button>
-                      </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Amount-Specific Merchant UPI Payment QR Box */}
+                  {(paymentMethod === 'UPI' || (paymentMethod === 'Split' && splitDetails.upi > 0)) && (
+                    <div className="p-3.5 rounded-2xl bg-[#FAF6EE] border border-[#C89B62]/60 space-y-3 text-xs">
+                      {settings.upiId ? (
+                        <>
+                          <div className="flex items-center gap-3.5">
+                            {upiQrDataUrl ? (
+                              <img
+                                src={upiQrDataUrl}
+                                alt="UPI Payment QR"
+                                className="w-28 h-28 rounded-xl bg-white p-1.5 border border-slate-200 shrink-0"
+                              />
+                            ) : null}
+                            <div className="space-y-1 min-w-0">
+                              <div className="text-[10px] uppercase tracking-wider font-bold text-[#8A652F]">
+                                {settings.merchantUpiName || 'ALAN'} • Ref {currentInvoiceNo}
+                              </div>
+                              <div className="font-extrabold text-[#161210]">
+                                Customer Scan & Pay Amount:
+                              </div>
+                              <div className="text-lg font-black font-mono text-[#111827]">
+                                ₹{(paymentMethod === 'Split' ? splitDetails.upi : grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
+                              </div>
+                              <div className="text-[11px] font-mono text-slate-600 truncate">
+                                UPI ID: {settings.upiId}
+                              </div>
+                            </div>
+                          </div>
+
+                          <label className="flex items-start gap-2 p-2.5 rounded-xl bg-white border border-slate-200 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={upiConfirmedByCashier}
+                              onChange={(e) => setUpiConfirmedByCashier(e.target.checked)}
+                              className="mt-0.5 rounded"
+                            />
+                            <span className="text-[11px] font-semibold text-slate-800 leading-snug">
+                              I have checked our UPI app / soundbox and verified actual receipt of ₹{(paymentMethod === 'Split' ? splitDetails.upi : grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2 })} before finalizing invoice.
+                            </span>
+                          </label>
+                        </>
+                      ) : (
+                        <div className="w-full space-y-2">
+                          <div className="font-bold text-[#161210]">
+                            Configure Merchant UPI ID to display customer payment QR:
+                          </div>
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              value={inlineUpiId}
+                              onChange={(e) => setInlineUpiId(e.target.value)}
+                              placeholder="e.g. alan@okaxis"
+                              className="flex-1 px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-mono text-xs outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (!inlineUpiId.trim()) return
+                                updateSettings({ upiId: inlineUpiId.trim() })
+                                toast.success('Merchant UPI ID saved')
+                              }}
+                              className="px-3 py-1.5 rounded-lg bg-[#161210] text-[#E8C99B] font-bold cursor-pointer"
+                            >
+                              Save
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
-                </div>
+                </>
               )}
-
-              {/* WhatsApp Receipt Toggle */}
-              <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between text-xs">
-                <span className="flex items-center gap-1.5 text-emerald-800 font-semibold">
-                  <MessageSquare className="h-4 w-4 text-[#12833C]" />
-                  <span>Send receipt via WhatsApp</span>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={sendWhatsAppOnComplete}
-                  onChange={(e) => setSendWhatsAppOnComplete(e.target.checked)}
-                  className="rounded text-[#12833C] cursor-pointer"
-                />
-              </div>
             </div>
 
             <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
@@ -2011,38 +2011,45 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
               </button>
               <button
                 type="button"
-                disabled={isProcessingPayment}
+                disabled={
+                  isProcessingPayment ||
+                  (grandTotal > 0 && paymentMethod === 'UPI' && Boolean(settings.upiId) && !upiConfirmedByCashier)
+                }
                 onClick={handleConfirmPayment}
-                className="px-6 py-2 bg-emerald-gradient hover:brightness-105 text-white rounded-xl text-xs font-black shadow-md cursor-pointer disabled:opacity-50"
+                className="px-6 py-2 bg-[#161210] hover:bg-[#231D19] text-[#E8C99B] rounded-xl text-xs font-black shadow-md cursor-pointer disabled:opacity-45"
               >
-                {isProcessingPayment ? 'Committing Transaction...' : 'Confirm Payment & Complete Sale'}
+                {isProcessingPayment
+                  ? 'Finalizing Invoice...'
+                  : grandTotal === 0
+                  ? 'Finalize Zero-Value Invoice'
+                  : 'Confirm Payment & Finalize Invoice'}
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* 3. COMPLETED SALE SUCCESS MODAL */}
+      {/* 3. COMPLETED SALE SUCCESS MODAL (Post-Payment Print & WhatsApp Share) */}
       {completedSale && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in">
           <div className="bg-white rounded-3xl shadow-2xl border border-slate-300 w-full max-w-md overflow-hidden flex flex-col animate-in zoom-in-95 duration-150">
             <div className="p-6 bg-gradient-to-br from-[#0D1117] to-[#1A212B] text-white text-center space-y-2 relative">
               <div className="w-14 h-14 rounded-2xl bg-white border-2 border-[#C9A45A] flex items-center justify-center mx-auto p-1.5 shadow-md">
-                <img src={alanLogoImg} alt="Alan Brand Logo" className="h-full w-auto object-contain" />
+                <img src={alanLogoImg} alt="ALAN Logo" className="h-full w-auto object-contain" />
               </div>
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/50 text-emerald-300 text-[11px] font-bold">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 border border-[#C9A45A]/50 text-[#E5BB59] text-[11px] font-bold">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                <span>Payment Verified</span>
+                <span>Invoice Finalized</span>
               </div>
-              <h3 className="text-xl font-black text-white">Bill Completed!</h3>
+              <h3 className="text-xl font-black text-white">Sale Completed</h3>
               <p className="text-xs text-[#E5BB59] font-mono">
                 {completedSale.invoiceNo}
               </p>
             </div>
 
-            <div className="p-5 space-y-3">
+            <div className="p-5 space-y-2.5">
               <div className="flex justify-between text-xs py-1 border-b border-slate-100">
-                <span className="text-slate-500">Amount Paid:</span>
+                <span className="text-slate-500">Payable Total:</span>
                 <span className="font-mono font-bold text-slate-900">
                   ₹{completedSale.grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
                 </span>
@@ -2051,6 +2058,14 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
                 <span className="text-slate-500">Payment Mode:</span>
                 <span className="font-bold text-slate-900">{completedSale.paymentMethod}</span>
               </div>
+              {completedSale.couponCode && (
+                <div className="flex justify-between text-xs py-1 border-b border-slate-100">
+                  <span className="text-slate-500">Coupon Applied:</span>
+                  <span className="font-mono font-bold text-[#8A652F]">
+                    {completedSale.couponCode} (-₹{completedSale.couponDiscount || 0})
+                  </span>
+                </div>
+              )}
               <div className="flex justify-between text-xs py-1 border-b border-slate-100">
                 <span className="text-slate-500">Items Sold:</span>
                 <span className="font-bold text-slate-900">
@@ -2059,19 +2074,27 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
               </div>
             </div>
 
-            <div className="p-4 bg-slate-50 border-t border-slate-200 flex gap-2">
+            <div className="p-4 bg-slate-50 border-t border-slate-200 grid grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={() => onPrintReceipt(completedSale)}
-                className="flex-1 py-2 px-3 bg-white border border-[#E7E9ED] hover:bg-slate-50 rounded-xl text-xs font-bold text-slate-700 flex items-center justify-center gap-1.5 cursor-pointer shadow-2xs"
+                className="py-2.5 px-2 bg-white border border-slate-300 hover:bg-slate-100 rounded-xl text-xs font-bold text-slate-800 flex items-center justify-center gap-1 cursor-pointer"
               >
-                <Printer className="h-4 w-4" />
-                <span>Print Slip</span>
+                <Printer className="h-3.5 w-3.5" />
+                <span>Print</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openWhatsAppReceipt(completedSale, completedSale.customerPhone)}
+                className="py-2.5 px-2 bg-white border border-slate-300 hover:bg-slate-100 rounded-xl text-xs font-bold text-slate-800 flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <MessageSquare className="h-3.5 w-3.5" />
+                <span>WhatsApp</span>
               </button>
               <button
                 type="button"
                 onClick={handleStartNewBill}
-                className="flex-1 py-2 px-3 bg-emerald-gradient text-white rounded-xl text-xs font-black shadow-md cursor-pointer hover:brightness-105"
+                className="py-2.5 px-2 bg-[#161210] hover:bg-[#231D19] text-[#E8C99B] rounded-xl text-xs font-black shadow-sm cursor-pointer"
               >
                 Next Bill
               </button>
@@ -2223,47 +2246,156 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
         </div>
       )}
 
-      {/* 5. DISCOUNT POPUP */}
-      {isDiscountModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in">
-          <div className="bg-white rounded-3xl shadow-2xl border border-slate-300 w-full max-w-sm overflow-hidden flex flex-col animate-in zoom-in-95 duration-150">
-            <div className="p-4 bg-[#0D1117] text-white flex items-center justify-between">
-              <h3 className="text-sm font-bold">Apply Bill Discount</h3>
-              <button
-                onClick={() => setIsDiscountModalOpen(false)}
-                className="text-slate-400 hover:text-white p-1 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="p-5 space-y-3">
-              <label className="text-xs font-bold text-slate-700 block">
-                Select Discount Percentage
-              </label>
-              <div className="grid grid-cols-4 gap-2">
-                {[0, 5, 10, 15, 20, 25, 30, 50].map((pct) => (
-                  <button
-                    key={pct}
-                    type="button"
-                    onClick={() => {
-                      setBillDiscountPercent(pct)
-                      setIsDiscountModalOpen(false)
-                      toast.info(`Discount set to ${pct}%`)
-                    }}
-                    className={`py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                      billDiscountPercent === pct
-                        ? 'bg-[#12833C] text-white border-[#12833C] shadow-sm'
-                        : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
-                    }`}
-                  >
-                    {pct}%
-                  </button>
-                ))}
+      {/* 5. CUSTOM MANUAL DISCOUNT POPUP (1–100% + Owner Auth) */}
+      {isDiscountModalOpen && (() => {
+        const safePct = Math.min(100, Math.max(0, Number(customDiscountInput || 0)))
+        const previewDiscountAmt = Number(((netBeforeBillDiscount * safePct) / 100).toFixed(2))
+        const previewPayable = Number(
+          Math.max(0, (netBeforeBillDiscount - previewDiscountAmt) + rawTaxTotal * Math.max(0, Math.min(1, (netBeforeBillDiscount - previewDiscountAmt) / Math.max(1, subtotal - itemDiscountTotal)))).toFixed(2)
+        )
+        const threshold = settings.requireOwnerAuthForDiscountAbove ?? 20
+        const needsOwnerAuth =
+          safePct > threshold && currentUser?.role !== 'Admin'
+
+        const handleApplyCustomDiscount = async (e: React.FormEvent) => {
+          e.preventDefault()
+          setOwnerAuthError('')
+          if (needsOwnerAuth) {
+            if (!ownerSecretInput.trim()) {
+              setOwnerAuthError(`Owner PIN/password required for discounts above ${threshold}%.`)
+              return
+            }
+            setVerifyingOwner(true)
+            try {
+              const authRes = await couponsApi.verifyOwnerDiscount({
+                secret: ownerSecretInput,
+                discountPercent: safePct,
+              })
+              if (!authRes?.success) {
+                setOwnerAuthError(authRes?.error || 'Owner authorization failed.')
+                return
+              }
+              setDiscountAuthorizedBy(authRes.authorizedBy || 'Owner')
+            } catch {
+              setOwnerAuthError('Server unavailable for owner authorization.')
+              return
+            } finally {
+              setVerifyingOwner(false)
+            }
+          } else {
+            setDiscountAuthorizedBy(safePct > threshold ? currentUser?.name || 'Admin' : null)
+          }
+
+          setBillDiscountPercent(safePct)
+          setIsDiscountModalOpen(false)
+          toast.info(`Manual discount set to ${safePct}%`)
+        }
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in">
+            <div className="bg-white rounded-3xl shadow-2xl border border-slate-300 w-full max-w-md overflow-hidden flex flex-col animate-in zoom-in-95 duration-150">
+              <div className="p-4 bg-[#161210] text-white flex items-center justify-between">
+                <h3 className="text-sm font-bold text-[#E8C99B]">Custom Manual Discount (1–100%)</h3>
+                <button
+                  type="button"
+                  onClick={() => setIsDiscountModalOpen(false)}
+                  className="text-slate-400 hover:text-white p-1 cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
               </div>
+              <form onSubmit={handleApplyCustomDiscount} className="p-5 space-y-4 text-xs">
+                <div>
+                  <label className="font-bold text-slate-700 block mb-1.5">
+                    Enter Discount Percentage (0–100%)
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="number"
+                      min={0}
+                      max={100}
+                      step="1"
+                      value={customDiscountInput}
+                      onChange={(e) =>
+                        setCustomDiscountInput(Math.min(100, Math.max(0, Number(e.target.value || 0))))
+                      }
+                      className="flex-1 px-3 py-2 border border-slate-300 rounded-xl font-mono text-sm font-bold outline-none focus:border-[#C89B62]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setCustomDiscountInput(0)}
+                      className="px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 font-semibold text-slate-600 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                </div>
+
+                {/* Quick shortcuts */}
+                <div className="grid grid-cols-6 gap-1.5">
+                  {[5, 10, 15, 25, 50, 100].map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => setCustomDiscountInput(pct)}
+                      className={`py-1.5 rounded-xl font-bold border transition cursor-pointer ${
+                        safePct === pct
+                          ? 'bg-[#161210] text-[#E8C99B] border-[#161210]'
+                          : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
+                      }`}
+                    >
+                      {pct}%
+                    </button>
+                  ))}
+                </div>
+
+                {/* Live Financial Preview */}
+                <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-1">
+                  <div className="flex justify-between">
+                    <span className="text-slate-500">Original Eligible Amount:</span>
+                    <span className="font-mono font-semibold">₹{netBeforeBillDiscount.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between text-[#8A652F] font-bold">
+                    <span>Discount ({safePct}%):</span>
+                    <span className="font-mono">- ₹{previewDiscountAmt.toFixed(2)}</span>
+                  </div>
+                  <div className="flex justify-between border-t border-slate-200 pt-1 font-extrabold text-[#111827]">
+                    <span>Estimated Final Payable:</span>
+                    <span className="font-mono">₹{previewPayable.toFixed(2)}</span>
+                  </div>
+                </div>
+
+                {needsOwnerAuth && (
+                  <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2">
+                    <div className="flex items-center gap-1.5 font-bold text-amber-900">
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>Owner Authorization Required (&gt;{threshold}%)</span>
+                    </div>
+                    <input
+                      type="password"
+                      value={ownerSecretInput}
+                      onChange={(e) => setOwnerSecretInput(e.target.value)}
+                      placeholder="Enter Admin PIN or Password..."
+                      className="w-full px-3 py-2 bg-white border border-amber-300 rounded-lg font-mono text-xs outline-none"
+                    />
+                    {ownerAuthError && (
+                      <div className="text-rose-700 font-bold text-[11px]">{ownerAuthError}</div>
+                    )}
+                  </div>
+                )}
+
+                <button
+                  type="submit"
+                  disabled={verifyingOwner}
+                  className="w-full py-2.5 rounded-xl bg-[#161210] hover:bg-[#231D19] text-[#E8C99B] font-bold cursor-pointer disabled:opacity-50"
+                >
+                  {verifyingOwner ? 'Verifying Owner...' : safePct === 100 ? 'Apply 100% Zero-Value Discount' : `Apply ${safePct}% Discount`}
+                </button>
+              </form>
             </div>
           </div>
-        </div>
-      )}
+        )
+      })()}
 
       {/* 6. BILL NOTES POPUP */}
       {isNotesModalOpen && (
@@ -2319,24 +2451,22 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
         onOpenCustomerSelect={() => setIsCustomerModalOpen(true)}
       />
 
-      {/* 9. ALAN QR REWARD SCANNER MODAL */}
-      <RewardScannerModal
-        isOpen={isRewardScannerOpen}
-        onClose={() => setIsRewardScannerOpen(false)}
-        sessionId={checkoutSessionId}
+      {/* 9. ALAN APPLY COUPON MODAL */}
+      <ApplyCouponModal
+        isOpen={isApplyCouponOpen}
+        onClose={() => setIsApplyCouponOpen(false)}
         cartItems={activeCart}
-        billDiscountPercent={billDiscountPercent}
-        hasGiftOrVoucherInCart={Boolean(claimedGift || voucherDiscountAmount > 0)}
+        manualDiscountPercent={billDiscountPercent}
+        hasGiftOrVoucher={Boolean(claimedGift || voucherDiscountAmount > 0)}
         customerId={selectedCustomer?.id || null}
         customerPhone={selectedCustomer?.phone || inlinePhone || null}
         customerName={selectedCustomer?.name || inlineName || null}
         serverAuthenticated={serverAuthenticated}
-        onReserved={(reservation) => {
-          setActiveReward(reservation)
-          setRewardValidationError(null)
-          setDmVerifiedByCashier(false)
-          setRedeemIdempotencyKey(`idem-${checkoutSessionId}-${Date.now()}`)
-          toast.success(`ALAN Reward Reserved: ${reservation.rewardCode} (-₹${reservation.discountAppliedRupees})`)
+        onApplied={(coupon) => {
+          setAppliedCoupon(coupon)
+          setCouponValidationError(null)
+          setCheckoutIdempotencyKey(`cpn-${currentInvoiceNo}-${Date.now()}`)
+          toast.success(`Coupon applied successfully: ${coupon.couponCode} (-₹${coupon.discountAmountRupees})`)
         }}
       />
     </div>

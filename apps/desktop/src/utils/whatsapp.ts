@@ -1,4 +1,4 @@
-import { Sale } from '../stores/posStore'
+import type { Sale } from '../stores/posStore'
 
 export function formatWhatsAppReceipt(sale: Sale): string {
   const itemsList = sale.items
@@ -9,7 +9,11 @@ export function formatWhatsAppReceipt(sale: Sale): string {
     ? `\n🎁 *FREE GIFT CLAIMED:*\n${sale.giftItemAllocated}\n`
     : ''
 
-  return `🌟 *ALAN MEN'S WEAR* 🌟
+  const couponLine = sale.couponCode
+    ? `🏷️ *Coupon (${sale.couponCode}):* -₹${(sale.couponDiscount || 0).toFixed(2)}\n`
+    : ''
+
+  return `🌟 *ALAN* 🌟
 ----------------------------------------
 *DIGITAL E-RECEIPT / TAX INVOICE*
 ----------------------------------------
@@ -22,7 +26,7 @@ export function formatWhatsAppReceipt(sale: Sale): string {
 ${itemsList}
 ----------------------------------------
 💵 *Subtotal:* ₹${sale.subtotal.toFixed(2)}
-${sale.billDiscount > 0 ? `🏷️ *Bill Discount:* -₹${sale.billDiscount.toFixed(2)}\n` : ''}📊 *GST (Included):* ₹${sale.taxTotal.toFixed(2)}
+${sale.billDiscount > 0 ? `🏷️ *Total Discount:* -₹${sale.billDiscount.toFixed(2)}\n` : ''}${couponLine}📊 *GST (Included):* ₹${sale.taxTotal.toFixed(2)}
 💰 *GRAND TOTAL:* ₹${sale.grandTotal.toLocaleString('en-IN')}
 ----------------------------------------${giftSection}
 📍 *Store:* No. 42, Main Bazaar Road, Opp. Clock Tower
@@ -30,7 +34,7 @@ ${sale.billDiscount > 0 ? `🏷️ *Bill Discount:* -₹${sale.billDiscount.toFi
 GSTIN: 33AABCS1234F1Z5
 
 ✨ *Exchange Policy:* Garments in original condition can be exchanged within 7 days with this digital WhatsApp bill.
-_Thank you for shopping at Alan Men's Wear!_`
+_Thank you for shopping at ALAN!_`
 }
 
 export function cleanIndianPhoneNumber(phone: string): string {

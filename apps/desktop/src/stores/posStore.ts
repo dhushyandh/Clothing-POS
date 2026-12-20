@@ -160,7 +160,7 @@ export interface Sale {
   billDiscount: number
   taxTotal: number
   grandTotal: number
-  paymentMethod: 'Cash' | 'UPI' | 'Card' | 'Split'
+  paymentMethod: 'Cash' | 'UPI' | 'Card' | 'Split' | 'Zero-Value Invoice'
   splitDetails?: { cash: number; upi: number; card: number }
   cashierName: string
   giftItemAllocated?: string
@@ -172,11 +172,14 @@ export interface Sale {
   customerLoyaltyPoints?: number
   claimedGift?: string
   totalSavings?: number
-  rewardDiscount?: number
-  rewardCode?: string
-  campaignId?: string
-  campaignName?: string
-  rewardDiscountLabel?: string
+  couponDiscount?: number
+  couponCode?: string
+  couponId?: string
+  couponName?: string
+  influencerId?: string
+  influencerName?: string
+  manualDiscountPercent?: number
+  discountAuthorizedBy?: string
   returnStatus?: 'None' | 'Partially Returned' | 'Fully Returned'
 }
 
@@ -277,6 +280,8 @@ export interface StoreSettings {
   storePhone: string
   gstin: string
   upiId?: string
+  merchantUpiName?: string
+  requireOwnerAuthForDiscountAbove?: number
   invoicePrefix: string
   defaultGst: number
   receiptFooter: string
@@ -375,18 +380,26 @@ interface PosState {
   resumeHeldBill: (heldBillId: string) => void
   deleteHeldBill: (heldBillId: string) => void
   completeCheckout: (payment: {
-    method: 'Cash' | 'UPI' | 'Card' | 'Split'
+    method: 'Cash' | 'UPI' | 'Card' | 'Split' | 'Zero-Value Invoice'
     splitDetails?: { cash: number; upi: number; card: number }
     giftAllocated?: string
     notes?: string
-    rewardOverride?: {
-      rewardCode: string
-      campaignId: string
-      campaignName: string
-      discountLabel: string
-      discountAppliedRupees: number
+    discountAuthorizedBy?: string
+    couponOverride?: {
+      couponId?: string | null
+      couponCode?: string | null
+      couponName?: string | null
+      influencerId?: string | null
+      influencerName?: string | null
+      discountPercent?: number
+      couponDiscountRupees?: number
+      manualDiscountPercent?: number
+      discountAuthorizedBy?: string | null
+      subtotalRupees?: number
+      taxRupees?: number
       grandTotalRupees?: number
       totalSavingsRupees?: number
+      totalBillDiscountRupees?: number
       serverPersisted?: boolean
     }
   }) => Sale
@@ -1275,20 +1288,22 @@ const initialStaff: StaffMember[] = [
 ]
 
 const initialSettings: StoreSettings = {
-  storeName: "ALAN MEN'S WEAR",
+  storeName: 'ALAN',
   storeAddress: 'No. 42, Main Bazaar Road, Opp. City Clock Tower',
   storePhone: '+91 98400 98400',
   gstin: '33AABCS1234F1Z5',
+  merchantUpiName: 'ALAN',
+  requireOwnerAuthForDiscountAbove: 20,
   invoicePrefix: 'INV-',
   defaultGst: 5,
-  receiptFooter: 'Thank you for shopping at Alan Men’s Wear! Exchange valid within 3 Days from Billing Date.',
+  receiptFooter: 'Thank you for shopping at ALAN! Exchange valid within 3 Days from Billing Date.',
   printerWidth: 80,
   roundingEnabled: true,
   receiptPrinterName: '',
   autoPrintReceipt: true,
   labelPrinterName: '',
   labelRollType: '3 x (35 x 25 mm) · 111 mm roll',
-  brandNameOnLabels: "ALAN MEN'S WEAR",
+  brandNameOnLabels: 'ALAN',
   labelWidthMm: 35,
   labelHeightMm: 25,
   labelsPerRow: 3,
@@ -2052,26 +2067,43 @@ export const usePosStore = create<PosState>()(
           }
         }
 
-        // Calculations
-        const subtotal = activeCart.reduce((sum, item) => sum + item.unitPrice * item.qty, 0)
+        // Calculations (aligned with proportional tax scaling & 100% zero-value invoice support)
+        const subtotal =
+          payment.couponOverride?.subtotalRupees !== undefined
+            ? payment.couponOverride.subtotalRupees
+            : activeCart.reduce((sum, item) => sum + item.unitPrice * item.qty, 0)
         const itemDiscountTotal = activeCart.reduce((sum, item) => sum + item.discountAmount * item.qty, 0)
         const subtotalAfterItemDiscounts = Math.max(0, subtotal - itemDiscountTotal - state.voucherDiscountAmount)
-        const billDiscount = (subtotalAfterItemDiscounts * billDiscountPercent) / 100
-        const taxableAmount = subtotalAfterItemDiscounts - billDiscount
+        const manualBillDiscount = (subtotalAfterItemDiscounts * billDiscountPercent) / 100
+        const afterManual = Math.max(0, subtotalAfterItemDiscounts - manualBillDiscount)
+        const couponDiscountRupees = payment.couponOverride?.couponDiscountRupees
+          ? Math.min(afterManual, Math.max(0, payment.couponOverride.couponDiscountRupees))
+          : 0
+        const billDiscount =
+          payment.couponOverride?.totalBillDiscountRupees !== undefined
+            ? payment.couponOverride.totalBillDiscountRupees
+            : Number((manualBillDiscount + couponDiscountRupees).toFixed(2))
+        const taxableAmount = Math.max(0, afterManual - couponDiscountRupees)
 
-        const taxTotal = activeCart.reduce((acc, item) => {
+        const rawTaxTotal = activeCart.reduce((acc, item) => {
           if (item.product.id.startsWith('gift-')) return acc
           const itemNet = (item.unitPrice - item.discountAmount) * item.qty
           return acc + (itemNet * item.product.gstPercent) / 100
         }, 0)
+        const taxScale = Math.max(0, Math.min(1, taxableAmount / Math.max(1, subtotal - itemDiscountTotal)))
+        const taxTotal =
+          payment.couponOverride?.taxRupees !== undefined
+            ? payment.couponOverride.taxRupees
+            : Number((rawTaxTotal * taxScale).toFixed(2))
 
-        const rewardDiscount = payment.rewardOverride ? Math.max(0, payment.rewardOverride.discountAppliedRupees) : 0
-        const calculatedGrandTotal = Math.max(0, taxableAmount + taxTotal - rewardDiscount)
+        const calculatedGrandTotal = taxableAmount + taxTotal
         const roundedFallback = settings.roundingEnabled ? Math.round(calculatedGrandTotal) : Number(calculatedGrandTotal.toFixed(2))
         const grandTotal =
-          payment.rewardOverride?.grandTotalRupees !== undefined
-            ? payment.rewardOverride.grandTotalRupees
+          payment.couponOverride?.grandTotalRupees !== undefined
+            ? payment.couponOverride.grandTotalRupees
             : roundedFallback
+        const effectivePaymentMethod =
+          grandTotal === 0 ? ('Zero-Value Invoice' as const) : payment.method
 
         const invoiceNumber = `${settings.invoicePrefix}${String(state.sales.length + 4329).padStart(6, '0')}`
 
@@ -2114,9 +2146,9 @@ export const usePosStore = create<PosState>()(
           timeStyle: 'short',
         })
         const totalSavings =
-          payment.rewardOverride?.totalSavingsRupees !== undefined
-            ? payment.rewardOverride.totalSavingsRupees
-            : (itemDiscountTotal || 0) + (billDiscount || 0) + (state.voucherDiscountAmount || 0) + rewardDiscount
+          payment.couponOverride?.totalSavingsRupees !== undefined
+            ? payment.couponOverride.totalSavingsRupees
+            : (itemDiscountTotal || 0) + (billDiscount || 0) + (state.voucherDiscountAmount || 0)
 
         const newSale: Sale = {
           id: `sale-${Date.now()}`,
@@ -2131,7 +2163,7 @@ export const usePosStore = create<PosState>()(
           billDiscount,
           taxTotal,
           grandTotal,
-          paymentMethod: payment.method,
+          paymentMethod: effectivePaymentMethod,
           splitDetails: payment.splitDetails,
           cashierName: currentCashier.name,
           giftItemAllocated: effectiveGiftName,
@@ -2143,11 +2175,14 @@ export const usePosStore = create<PosState>()(
           customerVisitsCount: customerVisits,
           customerLoyaltyPoints: customerPoints,
           totalSavings,
-          rewardDiscount: rewardDiscount > 0 ? rewardDiscount : undefined,
-          rewardCode: payment.rewardOverride?.rewardCode,
-          campaignId: payment.rewardOverride?.campaignId,
-          campaignName: payment.rewardOverride?.campaignName,
-          rewardDiscountLabel: payment.rewardOverride?.discountLabel,
+          couponDiscount: couponDiscountRupees > 0 ? couponDiscountRupees : undefined,
+          couponCode: payment.couponOverride?.couponCode || undefined,
+          couponId: payment.couponOverride?.couponId || undefined,
+          couponName: payment.couponOverride?.couponName || undefined,
+          influencerId: payment.couponOverride?.influencerId || undefined,
+          influencerName: payment.couponOverride?.influencerName || undefined,
+          manualDiscountPercent: billDiscountPercent > 0 ? billDiscountPercent : undefined,
+          discountAuthorizedBy: payment.discountAuthorizedBy || payment.couponOverride?.discountAuthorizedBy || undefined,
           returnStatus: 'None',
         }
 
@@ -2252,8 +2287,8 @@ export const usePosStore = create<PosState>()(
           voucherDiscountAmount: 0,
         })
 
-        // Commit transaction to Neon PostgreSQL backend in background (unless already atomically persisted by /api/rewards/pos/redeem)
-        if (!payment.rewardOverride?.serverPersisted) {
+        // Commit transaction to Neon PostgreSQL backend in background (unless already atomically persisted by /api/coupons/checkout)
+        if (!payment.couponOverride?.serverPersisted) {
           dbService.saveSale(newSale).catch((err) => console.warn('Neon DB sale sync error:', err))
           for (const p of updatedProducts) {
             if (activeCart.some((ci) => ci.product.id === p.id)) {
@@ -2703,14 +2738,29 @@ export const usePosStore = create<PosState>()(
       name: 'sis-qube-pos-store',
       onRehydrateStorage: () => (state) => {
         if (!state) return
-        if (state.settings?.storeName?.toUpperCase().includes('SIS QUBE')) {
-          state.settings.storeName = "ALAN MEN'S WEAR"
+        if (
+          state.settings?.storeName &&
+          /sis qube|alan men|alan clothing|alan menswear/i.test(state.settings.storeName)
+        ) {
+          state.settings.storeName = 'ALAN'
         }
-        if (state.settings?.brandNameOnLabels?.toUpperCase().includes('SIS QUBE')) {
-          state.settings.brandNameOnLabels = "ALAN MEN'S WEAR"
+        if (
+          state.settings?.brandNameOnLabels &&
+          /sis qube|alan men|alan clothing|alan menswear/i.test(state.settings.brandNameOnLabels)
+        ) {
+          state.settings.brandNameOnLabels = 'ALAN'
         }
-        if (state.settings?.receiptFooter?.toUpperCase().includes('SIS QUBE')) {
-          state.settings.receiptFooter = 'Thank you for shopping at Alan Men’s Wear! Exchange valid within 3 Days from Billing Date.'
+        if (
+          state.settings?.receiptFooter &&
+          /sis qube|alan men|alan clothing|alan menswear/i.test(state.settings.receiptFooter)
+        ) {
+          state.settings.receiptFooter = 'Thank you for shopping at ALAN! Exchange valid within 3 Days from Billing Date.'
+        }
+        if (state.settings && !state.settings.merchantUpiName) {
+          state.settings.merchantUpiName = 'ALAN'
+        }
+        if (state.settings && state.settings.requireOwnerAuthForDiscountAbove === undefined) {
+          state.settings.requireOwnerAuthForDiscountAbove = 20
         }
         if (Array.isArray(state.staff)) {
           state.staff = state.staff.map((st) => ({

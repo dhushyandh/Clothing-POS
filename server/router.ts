@@ -8,34 +8,23 @@ import {
 } from './handlers/authHandlers.ts'
 import { handlePosSaveEntity, handlePosSync } from './handlers/posSyncHandlers.ts'
 import {
-  handleAssignReward,
-  handleCreateCampaign,
+  handleCheckoutWithCoupon,
+  handleCreateCoupon,
   handleCreateInfluencer,
-  handleGenerateRewards,
-  handleGetDashboardAndAnalytics,
-  handleListAuditLogs,
-  handleListCampaigns,
+  handleGetEligibleCustomerCoupons,
+  handleGetInfluencerProfile,
+  handleListCouponAuditLogs,
+  handleListCouponRedemptions,
+  handleListCoupons,
   handleListInfluencers,
-  handleListRedemptions,
-  handleListRewards,
-  handlePosRedeemAndCheckout,
-  handlePosReleaseReward,
-  handlePosReserveReward,
-  handlePosRevalidateReward,
-  handlePublicClaimPromo,
-  handlePublicClaimReward,
-  handlePublicDynamicQr,
-  handlePublicGetClaim,
-  handlePublicGetPromo,
-  handleRegenerateRewardLink,
-  handleReissueReward,
-  handleRevokeReward,
-  handleUpdateCampaign,
+  handleReinstateCouponRedemption,
+  handleUpdateCoupon,
   handleUpdateInfluencer,
-} from './handlers/rewardHandlers.ts'
+  handleValidateCoupon,
+  handleVerifyOwnerAuthorization,
+} from './handlers/influencerCouponHandlers.ts'
 
 export async function routeApiRequest(req: ApiRequest, res: ApiResponse) {
-  // CORS headers allow both Web origin and packaged Electron file:// renderer to reach /api/*
   res.setHeader('Access-Control-Allow-Origin', '*')
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PATCH, PUT, DELETE, OPTIONS')
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization')
@@ -57,7 +46,7 @@ export async function routeApiRequest(req: ApiRequest, res: ApiResponse) {
       return res.json(200, { ok: true, service: 'alan-pos-api' })
     }
 
-    // Staff Authentication & RBAC
+    // Staff Authentication & Owner Discount Authorization
     if (path === '/api/auth/login' && method === 'POST') {
       return await handleLogin(req, res)
     }
@@ -70,6 +59,9 @@ export async function routeApiRequest(req: ApiRequest, res: ApiResponse) {
     if (path === '/api/auth/staff-credential' && method === 'POST') {
       return await handleUpdateStaffCredential(req, res)
     }
+    if (path === '/api/auth/verify-owner' && method === 'POST') {
+      return await handleVerifyOwnerAuthorization(req, res)
+    }
 
     // POS Sync & Persistence
     if (path === '/api/pos/sync' && method === 'GET') {
@@ -79,97 +71,49 @@ export async function routeApiRequest(req: ApiRequest, res: ApiResponse) {
       return await handlePosSaveEntity(req, res)
     }
 
-    // Public Customer Reward Web Page Endpoints
-    if (path === '/api/rewards/public/claim' && method === 'GET') {
-      return await handlePublicGetClaim(req, res)
-    }
-    if (path === '/api/rewards/public/claim' && method === 'POST') {
-      return await handlePublicClaimReward(req, res)
-    }
-    if (path === '/api/rewards/public/qr' && method === 'POST') {
-      return await handlePublicDynamicQr(req, res)
-    }
-    if (path === '/api/rewards/public/promo' && method === 'GET') {
-      return await handlePublicGetPromo(req, res)
-    }
-    if (path === '/api/rewards/public/promo/claim' && method === 'POST') {
-      return await handlePublicClaimPromo(req, res)
-    }
-
-    // Influencer Management Endpoints
-    if (path === '/api/rewards/influencers' && method === 'GET') {
+    // Influencer Management
+    if (path === '/api/influencers' && method === 'GET') {
       return await handleListInfluencers(req, res)
     }
-    if (path === '/api/rewards/influencers' && method === 'POST') {
+    if (path === '/api/influencers' && method === 'POST') {
       return await handleCreateInfluencer(req, res)
     }
-    const infMatch = path.match(/^\/api\/rewards\/influencers\/([^/]+)$/)
-    if (infMatch && (method === 'PATCH' || method === 'PUT')) {
-      return await handleUpdateInfluencer(req, res, decodeURIComponent(infMatch[1]))
+    const infMatch = path.match(/^\/api\/influencers\/([^/]+)$/)
+    if (infMatch) {
+      const infId = decodeURIComponent(infMatch[1])
+      if (method === 'GET') return await handleGetInfluencerProfile(req, res, infId)
+      if (method === 'PATCH' || method === 'PUT') return await handleUpdateInfluencer(req, res, infId)
     }
 
-    // POS Billing QR Redemption Endpoints
-    if (path === '/api/rewards/pos/reserve' && method === 'POST') {
-      return await handlePosReserveReward(req, res)
+    // Coupon Management, POS Validation, Checkout & Audit
+    if (path === '/api/coupons' && method === 'GET') {
+      return await handleListCoupons(req, res)
     }
-    if (path === '/api/rewards/pos/revalidate' && method === 'POST') {
-      return await handlePosRevalidateReward(req, res)
+    if (path === '/api/coupons' && method === 'POST') {
+      return await handleCreateCoupon(req, res)
     }
-    if (path === '/api/rewards/pos/release' && method === 'POST') {
-      return await handlePosReleaseReward(req, res)
+    if (path === '/api/coupons/validate' && method === 'POST') {
+      return await handleValidateCoupon(req, res)
     }
-    if (path === '/api/rewards/pos/redeem' && method === 'POST') {
-      return await handlePosRedeemAndCheckout(req, res)
+    if (path === '/api/coupons/eligible' && method === 'GET') {
+      return await handleGetEligibleCustomerCoupons(req, res)
     }
-
-    // Management Dashboard, Campaigns, Coupons, Redemptions & Audit Logs
-    if (path === '/api/rewards/dashboard' && method === 'GET') {
-      return await handleGetDashboardAndAnalytics(req, res)
+    if (path === '/api/coupons/checkout' && method === 'POST') {
+      return await handleCheckoutWithCoupon(req, res)
     }
-    if (path === '/api/rewards/campaigns' && method === 'GET') {
-      return await handleListCampaigns(req, res)
+    if (path === '/api/coupons/redemptions' && method === 'GET') {
+      return await handleListCouponRedemptions(req, res)
     }
-    if (path === '/api/rewards/campaigns' && method === 'POST') {
-      return await handleCreateCampaign(req, res)
+    if (path === '/api/coupons/audit-logs' && method === 'GET') {
+      return await handleListCouponAuditLogs(req, res)
     }
-
-    const cmpMatch = path.match(/^\/api\/rewards\/campaigns\/([^/]+)$/)
-    if (cmpMatch && (method === 'PATCH' || method === 'PUT')) {
-      return await handleUpdateCampaign(req, res, decodeURIComponent(cmpMatch[1]))
+    const reinstateMatch = path.match(/^\/api\/coupons\/redemptions\/([^/]+)\/reinstate$/)
+    if (reinstateMatch && method === 'POST') {
+      return await handleReinstateCouponRedemption(req, res, decodeURIComponent(reinstateMatch[1]))
     }
-
-    if (path === '/api/rewards/coupons' && method === 'GET') {
-      return await handleListRewards(req, res)
-    }
-    if (path === '/api/rewards/coupons/generate' && method === 'POST') {
-      return await handleGenerateRewards(req, res)
-    }
-
-    const assignMatch = path.match(/^\/api\/rewards\/coupons\/([^/]+)\/assign$/)
-    if (assignMatch && method === 'POST') {
-      return await handleAssignReward(req, res, decodeURIComponent(assignMatch[1]))
-    }
-
-    const regenMatch = path.match(/^\/api\/rewards\/coupons\/([^/]+)\/regenerate-link$/)
-    if (regenMatch && method === 'POST') {
-      return await handleRegenerateRewardLink(req, res, decodeURIComponent(regenMatch[1]))
-    }
-
-    const revokeMatch = path.match(/^\/api\/rewards\/coupons\/([^/]+)\/revoke$/)
-    if (revokeMatch && method === 'POST') {
-      return await handleRevokeReward(req, res, decodeURIComponent(revokeMatch[1]))
-    }
-
-    const reissueMatch = path.match(/^\/api\/rewards\/coupons\/([^/]+)\/reissue$/)
-    if (reissueMatch && method === 'POST') {
-      return await handleReissueReward(req, res, decodeURIComponent(reissueMatch[1]))
-    }
-
-    if (path === '/api/rewards/redemptions' && method === 'GET') {
-      return await handleListRedemptions(req, res)
-    }
-    if (path === '/api/rewards/audit-logs' && method === 'GET') {
-      return await handleListAuditLogs(req, res)
+    const cpnMatch = path.match(/^\/api\/coupons\/([^/]+)$/)
+    if (cpnMatch && (method === 'PATCH' || method === 'PUT')) {
+      return await handleUpdateCoupon(req, res, decodeURIComponent(cpnMatch[1]))
     }
 
     return res.json(404, { success: false, error: `API route not found: ${method} ${path}` })

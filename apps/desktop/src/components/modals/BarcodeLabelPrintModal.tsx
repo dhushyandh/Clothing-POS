@@ -101,7 +101,7 @@ export const BarcodeLabelPrintModal: React.FC<BarcodeLabelPrintModalProps> = ({
     setSelectedUnitIds(new Set())
   }
 
-  const storeName = settings?.brandNameOnLabels || settings?.storeName || "ALAN MEN'S WEAR"
+  const storeName = settings?.brandNameOnLabels || settings?.storeName || 'ALAN'
   const barcodeValue = activeProduct?.barcode || '890742278695'
   const formattedPrice = `₹${(activeProduct?.sellingPrice || 499).toLocaleString('en-IN')}`
   const productSize = activeProduct?.size && activeProduct.size !== 'Free Size' ? activeProduct.size : ''

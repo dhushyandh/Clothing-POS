@@ -204,7 +204,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         <div className="hidden md:block absolute inset-y-0 right-0 w-[52%] pointer-events-none select-none overflow-hidden">
           <img
             src={bannerRackImg}
-            alt="Alan Clothing Wardrobe"
+            alt="ALAN Wardrobe"
             className="w-full h-full object-cover object-center opacity-85"
           />
           <div className="absolute inset-0 bg-gradient-to-r from-[#FAF6F0] via-[#FAF6F0]/65 to-transparent" />
@@ -222,7 +222,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             <span className="text-xl sm:text-2xl animate-pulse">👋</span>
           </div>
           <p className="text-xs sm:text-[13px] text-[#6E655D] font-medium mt-0.5">
-            Here's what's happening at Alan Clothing today.
+            Here&apos;s what&apos;s happening at ALAN today.
           </p>
         </div>
 

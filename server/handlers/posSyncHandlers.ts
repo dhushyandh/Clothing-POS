@@ -68,9 +68,12 @@ export async function handlePosSync(req: ApiRequest, res: ApiResponse) {
           customer_loyalty_points as "customerLoyaltyPoints",
           claimed_gift as "claimedGift",
           CAST(total_savings AS FLOAT) as "totalSavings",
-          CAST(COALESCE(reward_discount, 0) AS FLOAT) as "rewardDiscount",
-          reward_code as "rewardCode",
-          campaign_id as "campaignId",
+          CAST(COALESCE(coupon_discount, reward_discount, 0) AS FLOAT) as "couponDiscount",
+          COALESCE(coupon_code, reward_code) as "couponCode",
+          coupon_id as "couponId",
+          influencer_id as "influencerId",
+          CAST(COALESCE(manual_discount_percent, 0) AS FLOAT) as "manualDiscountPercent",
+          discount_authorized_by as "discountAuthorizedBy",
           notes, items
         FROM sales
         ORDER BY created_at DESC;
@@ -270,7 +273,9 @@ export async function handlePosSaveEntity(req: ApiRequest, res: ApiResponse) {
             id, invoice_no, billing_mode, sale_date, customer_id, customer_name, customer_phone,
             subtotal, item_discount_total, bill_discount, tax_total, grand_total, payment_method,
             split_details, cashier_name, status, return_status, is_paid, paid_at,
-            customer_visits_count, customer_loyalty_points, claimed_gift, total_savings, notes, items
+            customer_visits_count, customer_loyalty_points, claimed_gift, total_savings,
+            coupon_discount, coupon_code, coupon_id, influencer_id, manual_discount_percent, discount_authorized_by,
+            notes, items
           ) VALUES (
             ${s.id}, ${s.invoiceNo}, ${s.billingMode || 'GST'}, ${s.date}, ${s.customerId || null},
             ${s.customerName}, ${s.customerPhone || null}, ${s.subtotal}, ${s.itemDiscountTotal || 0},
@@ -278,6 +283,8 @@ export async function handlePosSaveEntity(req: ApiRequest, res: ApiResponse) {
             ${s.splitDetails ? JSON.stringify(s.splitDetails) : null}, ${s.cashierName}, ${s.status || 'Completed'},
             ${s.returnStatus || 'None'}, ${s.isPaid !== false}, ${s.paidAt || s.date}, ${s.customerVisitsCount || 1},
             ${s.customerLoyaltyPoints || 0}, ${s.claimedGift || null}, ${s.totalSavings || 0},
+            ${s.couponDiscount || 0}, ${s.couponCode || null}, ${s.couponId || null}, ${s.influencerId || null},
+            ${s.manualDiscountPercent || 0}, ${s.discountAuthorizedBy || null},
             ${s.notes || null}, ${JSON.stringify(s.items || [])}
           )
           ON CONFLICT (id) DO UPDATE SET

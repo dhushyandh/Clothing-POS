@@ -30,7 +30,6 @@ export function getApiBaseUrl(): string {
     }
   }
   if (configured && typeof window !== 'undefined' && window.location.hostname === 'localhost') {
-    // On localhost Vite dev we use the local /api middleware automatically
     return ''
   }
   return ''
@@ -79,165 +78,133 @@ export async function apiRequest<T = any>(
   return data as T
 }
 
-export const rewardsApi = {
-  // Public customer web endpoints (no auth header needed)
-  getPublicClaim(token: string) {
-    return apiRequest(`/api/rewards/public/claim?token=${encodeURIComponent(token)}`, { auth: false })
+export const couponsApi = {
+  // Influencers
+  listInfluencers(params?: { search?: string; status?: string }) {
+    const q = new URLSearchParams()
+    if (params?.search) q.set('search', params.search)
+    if (params?.status) q.set('status', params.status)
+    const qs = q.toString()
+    return apiRequest(`/api/influencers${qs ? `?${qs}` : ''}`)
   },
-  claimPublicReward(token: string) {
-    return apiRequest('/api/rewards/public/claim', {
-      method: 'POST',
-      body: { token },
-      auth: false,
-    })
-  },
-  fetchDynamicQr(token: string) {
-    return apiRequest('/api/rewards/public/qr', {
-      method: 'POST',
-      body: { token },
-      auth: false,
-    })
-  },
-  getPublicPromo(slug: string) {
-    return apiRequest(`/api/rewards/public/promo?slug=${encodeURIComponent(slug)}`, { auth: false })
-  },
-  claimPublicPromo(payload: {
-    slug: string
-    holderName: string
-    phone: string
-    instagramUsername?: string
-  }) {
-    return apiRequest('/api/rewards/public/promo/claim', {
-      method: 'POST',
-      body: payload,
-      auth: false,
-    })
-  },
-
-  // Simple Influencers & Promo QR Management
-  listInfluencers() {
-    return apiRequest('/api/rewards/influencers')
+  getInfluencerProfile(id: string) {
+    return apiRequest(`/api/influencers/${encodeURIComponent(id)}`)
   },
   createInfluencer(payload: {
     name: string
-    instagramHandle?: string
-    discountPercent: number
-    maxRewards?: number
+    instagramUsername?: string
+    phone?: string
+    socialProfileUrl?: string
+    notes?: string
+    status?: 'active' | 'inactive'
   }) {
-    return apiRequest('/api/rewards/influencers', { method: 'POST', body: payload })
+    return apiRequest('/api/influencers', { method: 'POST', body: payload })
   },
-  updateInfluencer(id: string, payload: { status?: 'active' | 'paused'; discountPercent?: number; maxRewards?: number }) {
-    return apiRequest(`/api/rewards/influencers/${encodeURIComponent(id)}`, {
+  updateInfluencer(
+    id: string,
+    payload: Partial<{
+      name: string
+      instagramUsername: string
+      phone: string
+      socialProfileUrl: string
+      notes: string
+      status: 'active' | 'inactive'
+    }>
+  ) {
+    return apiRequest(`/api/influencers/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: payload,
     })
   },
 
-  // POS checkout redemption endpoints
-  reserveReward(payload: {
-    qrInput: string
-    sessionId: string
-    terminalId?: string
-    cartItems: any[]
-    billDiscountPercent: number
-    hasGiftOrVoucherInCart: boolean
-    customerId?: string | null
-    customerPhone?: string | null
+  // Coupons & Analytics Dashboard
+  listCoupons(params?: {
+    search?: string
+    status?: string
+    influencerId?: string
+    fromDate?: string
+    toDate?: string
   }) {
-    return apiRequest('/api/rewards/pos/reserve', { method: 'POST', body: payload })
-  },
-  revalidateReward(payload: {
-    reservationId: string
-    sessionId: string
-    cartItems: any[]
-    billDiscountPercent: number
-    hasGiftOrVoucherInCart: boolean
-    customerId?: string | null
-    customerPhone?: string | null
-  }) {
-    return apiRequest('/api/rewards/pos/revalidate', { method: 'POST', body: payload })
-  },
-  releaseReward(payload: { reservationId?: string; sessionId?: string; reason?: string }) {
-    return apiRequest('/api/rewards/pos/release', { method: 'POST', body: payload })
-  },
-  redeemRewardAndCheckout(payload: {
-    idempotencyKey: string
-    reservationId: string
-    sessionId: string
-    dmVerifiedByCashier: boolean
-    sale: any
-  }) {
-    return apiRequest('/api/rewards/pos/redeem', { method: 'POST', body: payload })
-  },
-
-  // Admin & Analytics endpoints
-  getDashboard(params?: { campaignId?: string; fromDate?: string; toDate?: string }) {
     const q = new URLSearchParams()
-    if (params?.campaignId) q.set('campaignId', params.campaignId)
+    if (params?.search) q.set('search', params.search)
+    if (params?.status) q.set('status', params.status)
+    if (params?.influencerId) q.set('influencerId', params.influencerId)
     if (params?.fromDate) q.set('fromDate', params.fromDate)
     if (params?.toDate) q.set('toDate', params.toDate)
     const qs = q.toString()
-    return apiRequest(`/api/rewards/dashboard${qs ? `?${qs}` : ''}`)
+    return apiRequest(`/api/coupons${qs ? `?${qs}` : ''}`)
   },
-  listCampaigns() {
-    return apiRequest('/api/rewards/campaigns')
+  createCoupon(payload: {
+    couponName: string
+    couponCode?: string
+    couponType: 'public' | 'exclusive'
+    influencerId?: string | null
+    assignedCustomerId?: string | null
+    assignedCustomerName?: string | null
+    assignedCustomerPhone?: string | null
+    discountPercent: number
+    minPurchaseRupees?: number
+    maxDiscountRupees?: number | null
+    startsAt: string
+    expiresAt: string
+    maxRedemptions?: number
+    onePerCustomer?: boolean
+    allowStacking?: boolean
+    status?: 'active' | 'inactive'
+    notes?: string
+  }) {
+    return apiRequest('/api/coupons', { method: 'POST', body: payload })
   },
-  createCampaign(payload: any) {
-    return apiRequest('/api/rewards/campaigns', { method: 'POST', body: payload })
-  },
-  updateCampaign(campaignId: string, payload: any) {
-    return apiRequest(`/api/rewards/campaigns/${encodeURIComponent(campaignId)}`, {
+  updateCoupon(id: string, payload: any) {
+    return apiRequest(`/api/coupons/${encodeURIComponent(id)}`, {
       method: 'PATCH',
       body: payload,
     })
   },
-  listRewards(params?: { campaignId?: string; status?: string; search?: string }) {
+  listRedemptions(params?: { search?: string; influencerId?: string; couponId?: string }) {
     const q = new URLSearchParams()
-    if (params?.campaignId) q.set('campaignId', params.campaignId)
-    if (params?.status) q.set('status', params.status)
     if (params?.search) q.set('search', params.search)
+    if (params?.influencerId) q.set('influencerId', params.influencerId)
+    if (params?.couponId) q.set('couponId', params.couponId)
     const qs = q.toString()
-    return apiRequest(`/api/rewards/coupons${qs ? `?${qs}` : ''}`)
+    return apiRequest(`/api/coupons/redemptions${qs ? `?${qs}` : ''}`)
   },
-  generateRewards(payload: any) {
-    return apiRequest('/api/rewards/coupons/generate', { method: 'POST', body: payload })
+  listAuditLogs() {
+    return apiRequest('/api/coupons/audit-logs')
   },
-  assignReward(rewardId: string, payload: any) {
-    return apiRequest(`/api/rewards/coupons/${encodeURIComponent(rewardId)}/assign`, {
-      method: 'POST',
-      body: payload,
-    })
-  },
-  regenerateRewardLink(rewardId: string) {
-    return apiRequest(`/api/rewards/coupons/${encodeURIComponent(rewardId)}/regenerate-link`, {
-      method: 'POST',
-      body: {},
-    })
-  },
-  revokeReward(rewardId: string, reason: string) {
-    return apiRequest(`/api/rewards/coupons/${encodeURIComponent(rewardId)}/revoke`, {
+  reinstateRedemption(redemptionId: string, reason: string) {
+    return apiRequest(`/api/coupons/redemptions/${encodeURIComponent(redemptionId)}/reinstate`, {
       method: 'POST',
       body: { reason },
     })
   },
-  reissueReward(rewardId: string, reason: string, extendDays = 7) {
-    return apiRequest(`/api/rewards/coupons/${encodeURIComponent(rewardId)}/reissue`, {
-      method: 'POST',
-      body: { reason, extendDays },
-    })
+
+  // POS Billing Validation, Eligible Coupons, Owner Discount Auth & Atomic Checkout
+  validateCoupon(payload: {
+    couponCode: string
+    cartItems: any[]
+    manualDiscountPercent: number
+    hasGiftOrVoucher: boolean
+    customerId?: string | null
+    customerPhone?: string | null
+  }) {
+    return apiRequest('/api/coupons/validate', { method: 'POST', body: payload })
   },
-  listRedemptions(params?: { campaignId?: string; search?: string }) {
+  getEligibleCoupons(params?: { customerId?: string | null; phone?: string | null }) {
     const q = new URLSearchParams()
-    if (params?.campaignId) q.set('campaignId', params.campaignId)
-    if (params?.search) q.set('search', params.search)
+    if (params?.customerId) q.set('customerId', params.customerId)
+    if (params?.phone) q.set('phone', params.phone)
     const qs = q.toString()
-    return apiRequest(`/api/rewards/redemptions${qs ? `?${qs}` : ''}`)
+    return apiRequest(`/api/coupons/eligible${qs ? `?${qs}` : ''}`)
   },
-  listAuditLogs(params?: { severity?: string; campaignId?: string }) {
-    const q = new URLSearchParams()
-    if (params?.severity) q.set('severity', params.severity)
-    if (params?.campaignId) q.set('campaignId', params.campaignId)
-    const qs = q.toString()
-    return apiRequest(`/api/rewards/audit-logs${qs ? `?${qs}` : ''}`)
+  verifyOwnerDiscount(payload: { identifier?: string; secret: string; discountPercent: number }) {
+    return apiRequest('/api/auth/verify-owner', { method: 'POST', body: payload })
+  },
+  checkoutWithCoupon(payload: {
+    idempotencyKey: string
+    couponCode?: string | null
+    sale: any
+  }) {
+    return apiRequest('/api/coupons/checkout', { method: 'POST', body: payload })
   },
 }

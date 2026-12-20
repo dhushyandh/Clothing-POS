@@ -45,7 +45,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
       {/* Decorative Gold Border Line Overlay */}
       <div className="absolute inset-8 border border-[#C89B62]/20 rounded-3xl pointer-events-none flex flex-col justify-between p-6">
         <div className="flex justify-between items-center text-[10px] uppercase font-mono tracking-widest text-[#C89B62]/70">
-          <span>ALAN CLOTHING</span>
+          <span>ALAN</span>
           <span>EST. 2026</span>
         </div>
         <div className="flex justify-between items-center text-[10px] uppercase font-mono tracking-widest text-[#C89B62]/70">
@@ -60,7 +60,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
           <div className="absolute -inset-2 rounded-2xl bg-gradient-to-r from-[#F3D9B1]/15 to-[#C89B62]/15 blur-md pointer-events-none" />
           <img
             src={logoImg}
-            alt="Alan Clothing"
+            alt="ALAN"
             className="w-full h-full object-contain drop-shadow-[0_8px_24px_rgba(0,0,0,0.8)] relative z-10"
           />
           <div className="absolute inset-0 overflow-hidden rounded-xl pointer-events-none">
@@ -70,7 +70,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({ onFinish }) => {
 
         {/* Brand Typography */}
         <h1 className="text-2xl font-serif font-bold text-white tracking-wider">
-          Alan Clothing
+          ALAN
         </h1>
         <p className="text-xs font-bold uppercase tracking-[0.22em] text-[#E8C99B] mt-1">
           Retail POS System

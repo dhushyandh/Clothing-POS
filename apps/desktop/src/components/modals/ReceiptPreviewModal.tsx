@@ -37,7 +37,7 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
 
   const isElectron = typeof window !== 'undefined' && 'electronAPI' in window
 
-  const storeTitle = settings?.storeName || "ALAN MEN'S WEAR"
+  const storeTitle = settings?.storeName || 'ALAN'
   const storeAddress = settings?.storeAddress || 'No. 42, Main Bazaar Road, Opp. City Clock Tower'
   const storePhone = settings?.storePhone || '+91 98400 98400'
   const storeGstin = settings?.gstin || '33AABCS1234F1Z5'
@@ -52,7 +52,7 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
   const loyaltyPoints = transaction.customerLoyaltyPoints || 0
   const itemDiscount = transaction.itemDiscountTotal || 0
   const billDiscount = transaction.billDiscount || 0
-  const rewardDiscount = transaction.rewardDiscount || 0
+  const couponDiscount = transaction.couponDiscount || 0
 
   const lineItems = transaction.items && transaction.items.length > 0
     ? transaction.items.map((i: any) => ({
@@ -70,8 +70,8 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
 
   const totalPcs = lineItems.reduce((s: number, it: any) => s + (it.qty || 1), 0)
   const totalMrp = lineItems.reduce((s: number, it: any) => s + ((it.mrp || Math.round(it.price * 1.25)) * (it.qty || 1)), 0)
-  const effectiveDiscount = (itemDiscount + billDiscount + rewardDiscount) > 0
-    ? Math.round(itemDiscount + billDiscount + rewardDiscount)
+  const effectiveDiscount = (itemDiscount + billDiscount + couponDiscount) > 0
+    ? Math.round(itemDiscount + billDiscount + couponDiscount)
     : Math.max(0, totalMrp - displayAmount)
   const totalSavings = transaction.totalSavings || effectiveDiscount
 
@@ -106,13 +106,14 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
       splitDetails: transaction.splitDetails,
       isPaid: isPaid,
       claimedGift: claimedGift,
-      rewardInfo:
-        transaction.rewardCode && transaction.rewardDiscount
+      couponInfo:
+        transaction.couponCode && transaction.couponDiscount
           ? {
-              campaignName: transaction.campaignName || 'ALAN Social Reward',
-              rewardCode: transaction.rewardCode,
-              discountLabel: transaction.rewardDiscountLabel || 'Reward Discount',
-              discountAmount: transaction.rewardDiscount,
+              couponName: transaction.couponName || 'ALAN Coupon',
+              couponCode: transaction.couponCode,
+              influencerName: transaction.influencerName,
+              discountPercent: transaction.discountPercent || 0,
+              discountAmount: transaction.couponDiscount,
             }
           : undefined,
       notes: transaction.notes,
@@ -405,22 +406,24 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
               </div>
             </div>
 
-            {transaction.rewardCode && transaction.rewardDiscount ? (
+            {transaction.couponCode && transaction.couponDiscount ? (
               <div className="mt-2 p-2 bg-[#FAF6EE] border border-[#C89B62] rounded text-[10px] text-[#161210] space-y-0.5">
                 <div className="font-black uppercase tracking-wide border-b border-[#E5D3B3] pb-0.5">
-                  ALAN Reward Redeemed • Confirmed
+                  Coupon Applied
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-600">Campaign:</span>
-                  <span className="font-bold">{transaction.campaignName || 'ALAN Reward'}</span>
+                  <span className="text-slate-600">Coupon Code:</span>
+                  <span className="font-mono font-bold">{transaction.couponCode}</span>
                 </div>
-                <div className="flex justify-between">
-                  <span className="text-slate-600">Reference:</span>
-                  <span className="font-mono font-bold">{transaction.rewardCode}</span>
-                </div>
-                <div className="flex justify-between font-extrabold text-emerald-800">
-                  <span>{transaction.rewardDiscountLabel || 'Promo Benefit'}:</span>
-                  <span className="font-mono">- ₹{Math.round(transaction.rewardDiscount)}</span>
+                {transaction.influencerName && (
+                  <div className="flex justify-between">
+                    <span className="text-slate-600">Influencer:</span>
+                    <span className="font-semibold">{transaction.influencerName}</span>
+                  </div>
+                )}
+                <div className="flex justify-between font-extrabold text-[#5C411C]">
+                  <span>Discount Saved:</span>
+                  <span className="font-mono">- ₹{Math.round(transaction.couponDiscount)}</span>
                 </div>
               </div>
             ) : null}
