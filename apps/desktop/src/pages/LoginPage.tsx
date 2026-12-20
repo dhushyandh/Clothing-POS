@@ -22,8 +22,8 @@ export const LoginPage: React.FC = () => {
   const { loginWithCredentials, loginWithGoogle, cancelGoogleLogin } = useAuthStore()
 
   const [email, setEmail] = useState('admin')
-  const [password, setPassword] = useState('')
-  const [showPassword, setShowPassword] = useState(false)
+  const [password, setPassword] = useState('1234')
+  const [showPassword, setShowPassword] = useState(true)
   const [selectedRole, setSelectedRole] = useState<'Admin' | 'Cashier 1' | 'Cashier 2'>('Admin')
   const [isLoading, setIsLoading] = useState(false)
   const [isGoogleWaiting, setIsGoogleWaiting] = useState(false)
@@ -70,9 +70,14 @@ export const LoginPage: React.FC = () => {
     toast.info('Google sign-in cancelled.')
   }
 
-  const selectDemoAccount = (role: 'Admin' | 'Cashier 1' | 'Cashier 2', mail: string) => {
+  const selectDemoAccount = (
+    role: 'Admin' | 'Cashier 1' | 'Cashier 2',
+    username: string,
+    demoPass: string
+  ) => {
     setSelectedRole(role)
-    setEmail(mail)
+    setEmail(username)
+    setPassword(demoPass)
   }
 
   return (
@@ -159,7 +164,7 @@ export const LoginPage: React.FC = () => {
               <div className="grid grid-cols-3 gap-2 p-1 bg-slate-100 rounded-xl border border-slate-200">
                 <button
                   type="button"
-                  onClick={() => selectDemoAccount('Admin', 'admin')}
+                  onClick={() => selectDemoAccount('Admin', 'admin', '1234')}
                   className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
                     selectedRole === 'Admin'
                       ? 'bg-gold-gradient text-[#0D1117] shadow-sm'
@@ -170,7 +175,7 @@ export const LoginPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => selectDemoAccount('Cashier 1', 'cashier1')}
+                  onClick={() => selectDemoAccount('Cashier 1', 'ravi', '0000')}
                   className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
                     selectedRole === 'Cashier 1'
                       ? 'bg-gold-gradient text-[#0D1117] shadow-sm'
@@ -181,7 +186,7 @@ export const LoginPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => selectDemoAccount('Cashier 2', 'cashier2')}
+                  onClick={() => selectDemoAccount('Cashier 2', 'akash', '0000')}
                   className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
                     selectedRole === 'Cashier 2'
                       ? 'bg-gold-gradient text-[#0D1117] shadow-sm'
@@ -207,7 +212,7 @@ export const LoginPage: React.FC = () => {
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="e.g. admin or cashier1"
+                    placeholder="e.g. admin, ravi, or akash"
                     className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 input-focus-glow transition-all"
                   />
                 </div>
