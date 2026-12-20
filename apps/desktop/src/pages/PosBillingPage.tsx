@@ -20,30 +20,22 @@ import {
   MessageSquare,
   AlertCircle,
   Tag,
-  Clock,
-  Calendar,
   Percent,
   StickyNote,
   Heart,
   ScanLine,
   ShoppingBag,
   ShoppingCart,
-  ChevronDown,
   User,
-  Check,
   RotateCcw,
-  Sparkles,
   LayoutGrid,
   List,
   Phone,
   UserPlus,
-  QrCode,
-  ShieldCheck,
-  AlertTriangle,
   Ticket,
   Lock,
 } from 'lucide-react'
-import { usePosStore, Product, ProductVariant, Customer, Sale } from '../stores/posStore'
+import { usePosStore, Product, ProductVariant, Sale } from '../stores/posStore'
 import { useAuthStore } from '../stores/authStore'
 import { couponsApi } from '../services/api/apiClient'
 import { CopyableInvoice } from '../components/common/CopyableInvoice'
@@ -74,7 +66,6 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
     heldBills,
     selectedCustomer,
     billDiscountPercent,
-    currentCashier,
     giftSchemes,
     settings,
     claimedGift,
@@ -91,10 +82,7 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
     deleteHeldBill,
     completeCheckout,
     addCustomer,
-    claimGift,
     removeClaimedGift,
-    claimVoucherDiscount,
-    clearVoucherDiscount,
     updateSettings,
   } = usePosStore()
 
@@ -109,7 +97,7 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
   const [isGiftModalOpen, setIsGiftModalOpen] = useState(false)
   const [isNotesModalOpen, setIsNotesModalOpen] = useState(false)
   const [billNotes, setBillNotes] = useState('')
-  const [favorites, setFavorites] = useState<Record<string, boolean>>({ 'prod-m1': true })
+  const [favorites, setFavorites] = useState<Record<string, boolean>>({})
   const [isBarcodePrintModalOpen, setIsBarcodePrintModalOpen] = useState(false)
   const [barcodePrintProduct, setBarcodePrintProduct] = useState<Product | null>(null)
 
@@ -145,12 +133,13 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
   const [paymentMethod, setPaymentMethod] = useState<'Cash' | 'UPI' | 'Card' | 'Split'>('Cash')
   const [amountTendered, setAmountTendered] = useState<number>(0)
   const [splitDetails, setSplitDetails] = useState({ cash: 0, upi: 0, card: 0 })
-  const [selectedGift, setSelectedGift] = useState<string>('')
 
   // ALAN Coupon, Custom Discount Auth & UPI Verification State
   const [isApplyCouponOpen, setIsApplyCouponOpen] = useState(false)
   const [appliedCoupon, setAppliedCoupon] = useState<AppliedCouponDetails | null>(null)
   const [couponValidationError, setCouponValidationError] = useState<string | null>(null)
+  const [couponValidating, setCouponValidating] = useState(false)
+  const paymentLock = useRef(false)
   const [isProcessingPayment, setIsProcessingPayment] = useState(false)
   const [checkoutIdempotencyKey, setCheckoutIdempotencyKey] = useState<string>('')
   const [upiQrDataUrl, setUpiQrDataUrl] = useState<string>('')
@@ -163,6 +152,11 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
   const [verifyingOwner, setVerifyingOwner] = useState<boolean>(false)
 
   const barcodeInputRef = useRef<HTMLInputElement>(null)
+  const [cameraOpen, setCameraOpen] = useState(false)
+  const [cameraError, setCameraError] = useState('')
+  const cameraVideoRef = useRef<HTMLVideoElement>(null)
+  const scanCallbackRef = useRef<(code: string) => void>(() => {})
+
 
   // Ticker for current date & time
   useEffect(() => {
@@ -188,32 +182,8 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
   }, [])
 
   useEffect(() => {
-    barcodeInputRef.current?.focus()
-  }, [])
-
-  // Global Keyboard Shortcuts (F2: Scan Barcode, F6: Hold, F9: Proceed to Payment)
-  useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'F2') {
-        e.preventDefault()
-        barcodeInputRef.current?.focus()
-        barcodeInputRef.current?.select()
-      } else if (e.key === 'F6') {
-        e.preventDefault()
-        if (activeCart.length > 0) {
-          holdCurrentBill()
-          toast.info('Bill placed on hold (F6)')
-        }
-      } else if (e.key === 'F9') {
-        e.preventDefault()
-        if (activeCart.length > 0) {
-          setIsPaymentModalOpen(true)
-        }
-      }
-    }
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [activeCart.length, holdCurrentBill])
+    if (mobileTab === 'catalog' && window.matchMedia('(min-width: 1024px)').matches) barcodeInputRef.current?.focus()
+  }, [mobileTab])
 
   // Auto-dismiss scan feedback after 2.5 seconds
   useEffect(() => {
@@ -261,6 +231,9 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
 
   // Generate dynamic UPI QR with exact bill amount & invoice reference when UPI payment is selected
   useEffect(() => {
+    let cancelled = false
+    setUpiQrDataUrl('')
+    setUpiConfirmedByCashier(false)
     const activeUpi = (settings.upiId || '').trim()
     const amountDue =
       paymentMethod === 'UPI'
@@ -278,13 +251,16 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
     const merchantName = settings.merchantUpiName || 'ALAN'
     const upiUri = `upi://pay?pa=${encodeURIComponent(activeUpi)}&pn=${encodeURIComponent(merchantName)}&am=${amountDue.toFixed(2)}&cu=INR&tn=${encodeURIComponent(invRef)}`
     QRCode.toDataURL(upiUri, { width: 200, margin: 1, errorCorrectionLevel: 'M' })
-      .then((url) => setUpiQrDataUrl(url))
-      .catch(() => setUpiQrDataUrl(''))
+      .then((url) => { if (!cancelled) setUpiQrDataUrl(url) })
+      .catch(() => { if (!cancelled) setUpiQrDataUrl('') })
+    return () => { cancelled = true }
   }, [isPaymentModalOpen, paymentMethod, grandTotal, splitDetails.upi, settings.upiId, settings.merchantUpiName, settings.invoicePrefix])
 
   // Revalidate applied coupon read-only whenever cart, discount, or customer changes (never consumes coupon)
   useEffect(() => {
-    if (!appliedCoupon) return
+    if (!appliedCoupon) { setCouponValidating(false); return }
+    let cancelled = false
+    setCouponValidating(true)
     const timer = setTimeout(async () => {
       try {
         const res = await couponsApi.validateCoupon({
@@ -302,6 +278,7 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
           customerPhone: selectedCustomer?.phone || inlinePhone || null,
         })
 
+        if (cancelled) return
         if (res?.success && res.coupon) {
           setCouponValidationError(null)
           setAppliedCoupon(res.coupon)
@@ -309,10 +286,12 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
           setCouponValidationError(res?.error || 'Coupon is no longer eligible for this bill.')
         }
       } catch {
-        setCouponValidationError('Coupon validation server unreachable.')
+        if (!cancelled) setCouponValidationError('Coupon validation server unreachable.')
+      } finally {
+        if (!cancelled) setCouponValidating(false)
       }
     }, 250)
-    return () => clearTimeout(timer)
+    return () => { cancelled = true; clearTimeout(timer) }
   }, [
     appliedCoupon?.couponCode,
     activeCart,
@@ -328,6 +307,7 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
     const code = appliedCoupon?.couponCode
     setAppliedCoupon(null)
     setCouponValidationError(null)
+    setCouponValidating(false)
     setCheckoutIdempotencyKey('')
     if (code) toast.info(`Removed coupon ${code}`)
   }
@@ -338,12 +318,6 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
     .sort((a, b) => b.threshold - a.threshold)
 
   useEffect(() => {
-    if (eligibleGifts.length > 0 && !selectedGift) {
-      setSelectedGift(`${eligibleGifts[0].giftName} (Threshold: ₹${eligibleGifts[0].threshold.toLocaleString('en-IN')})`)
-    }
-  }, [grandTotal, eligibleGifts, selectedGift])
-
-  useEffect(() => {
     setAmountTendered(grandTotal)
     setSplitDetails({ cash: grandTotal, upi: 0, card: 0 })
   }, [grandTotal])
@@ -351,7 +325,10 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
   // Barcode Handler (USB Scanner sends Enter key)
   const handleBarcodeSubmit = (e: React.FormEvent) => {
     e.preventDefault()
-    const code = barcodeInput.trim()
+    processBarcode(barcodeInput.trim())
+  }
+
+  const processBarcode = (code: string) => {
     if (!code) return
 
     const res = resolveBarcodeScan(code)
@@ -395,6 +372,55 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
       barcodeInputRef.current?.focus()
     }
   }
+
+  scanCallbackRef.current = processBarcode
+  useEffect(() => {
+    if (!cameraOpen) return
+    let stopped = false
+    let stream: MediaStream | undefined
+    let frame = 0
+    type Detector = { detect: (video: HTMLVideoElement) => Promise<Array<{ rawValue: string }>> }
+    const DetectorClass = (window as unknown as { BarcodeDetector?: new () => Detector }).BarcodeDetector
+    setCameraError('')
+    const start = async () => {
+      if (!DetectorClass || !navigator.mediaDevices?.getUserMedia) {
+        setCameraError('Camera barcode detection is unavailable on this device/browser. Enter the code manually or use a USB scanner.')
+        return
+      }
+      try {
+        const detector = new DetectorClass()
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
+        if (stopped) { stream.getTracks().forEach(t => t.stop()); return }
+        const video = cameraVideoRef.current
+        if (!video) { stream.getTracks().forEach(t => t.stop()); return }
+        video.srcObject = stream
+        await video.play()
+        const scan = async () => {
+          if (stopped) return
+          try {
+            if (video.readyState >= 2) {
+              const result = await detector.detect(video)
+              if (stopped) return
+              if (result[0]?.rawValue) {
+                stopped = true
+                stream?.getTracks().forEach(t => t.stop())
+                setCameraOpen(false)
+                scanCallbackRef.current(result[0].rawValue)
+                return
+              }
+            }
+          } catch { /* retry next frame while active */ }
+          if (!stopped) frame = requestAnimationFrame(() => { void scan() })
+        }
+        frame = requestAnimationFrame(() => { void scan() })
+      } catch {
+        stream?.getTracks().forEach(t => t.stop())
+        if (!stopped) setCameraError('Camera permission denied or camera unavailable. Use manual barcode entry.')
+      }
+    }
+    void start()
+    return () => { stopped = true; cancelAnimationFrame(frame); stream?.getTracks().forEach(t => t.stop()) }
+  }, [cameraOpen])
 
   // Click on catalog product card
   const handleProductCardClick = (product: Product) => {
@@ -453,8 +479,8 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
     setInlinePhone(val)
     const digits = val.replace(/\D/g, '')
 
-    if (digits.length >= 7) {
-      const found = customers.find((c) => c.phone.includes(digits) || digits.includes(c.phone))
+    if (digits.length >= 10) {
+      const found = customers.find((c) => c.phone.replace(/\D/g, '') === digits)
       if (found) {
         setSelectedCustomer(found)
         setIsNewCustomerPrompt(false)
@@ -473,6 +499,7 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
   }
 
   const handleInlineCustomerSave = () => {
+    if (selectedCustomer) { setIsCustomerModalOpen(false); toast.success('Customer attached: ' + selectedCustomer.name); return }
     const digits = inlinePhone.replace(/\D/g, '')
     if (!digits && !inlineName.trim()) {
       toast.error('Please enter customer phone number or name')
@@ -523,15 +550,18 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
 
   // Handle final checkout (Atomic Server Transaction when ALAN Coupon attached)
   const handleConfirmPayment = async () => {
-    if (activeCart.length === 0 || isProcessingPayment) return
+    if (activeCart.length === 0 || paymentLock.current || couponValidating) return
 
+    paymentLock.current = true
     setIsProcessingPayment(true)
     try {
       if (appliedCoupon && couponValidationError) {
         toast.error(couponValidationError)
         return
       }
-      if (grandTotal > 0 && paymentMethod === 'UPI' && !upiConfirmedByCashier) {
+      if (grandTotal > 0 && paymentMethod === 'Cash' && (!Number.isFinite(amountTendered) || amountTendered < grandTotal)) { toast.error('Cash received must cover the total.'); return }
+      if (grandTotal > 0 && paymentMethod === 'Split' && (Object.values(splitDetails).some(v => !Number.isFinite(v) || v < 0) || Math.abs(splitDetails.cash + splitDetails.upi + splitDetails.card - grandTotal) >= 0.005)) { toast.error('Split payment must equal the bill total.'); return }
+      if (grandTotal > 0 && (paymentMethod === 'UPI' || (paymentMethod === 'Split' && splitDetails.upi > 0)) && (!settings.upiId || !upiQrDataUrl || !upiConfirmedByCashier)) {
         toast.error('Please verify actual UPI payment receipt before finalizing the invoice.')
         return
       }
@@ -581,7 +611,7 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
           roundingEnabled: settings.roundingEnabled,
           paymentMethod: effectiveMethod,
           splitDetails: paymentMethod === 'Split' && grandTotal > 0 ? splitDetails : undefined,
-          claimedGift: selectedGift || claimedGift?.name || null,
+          claimedGift: claimedGift?.name || null,
           notes: billNotes || null,
           customerVisitsCount: currentCustomer ? (currentCustomer.totalVisits || 0) + 1 : 1,
           customerLoyaltyPoints: currentCustomer?.loyaltyPoints || 0,
@@ -612,7 +642,7 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
             sale: salePayload,
           })
         } catch {
-          toast.error('Connection failed. Invoice not finalized and coupon remains unused.')
+          toast.error('Connection interrupted. The invoice may have been saved; retry the same checkout to confirm.')
           return
         }
 
@@ -625,7 +655,7 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
         const sale = completeCheckout({
           method: effectiveMethod as any,
           splitDetails: paymentMethod === 'Split' && grandTotal > 0 ? splitDetails : undefined,
-          giftAllocated: selectedGift || undefined,
+          giftAllocated: claimedGift?.name || undefined,
           notes: billNotes || undefined,
           discountAuthorizedBy: discountAuthorizedBy || undefined,
           couponOverride: {
@@ -664,7 +694,7 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
       const sale = completeCheckout({
         method: effectiveMethod as any,
         splitDetails: paymentMethod === 'Split' && grandTotal > 0 ? splitDetails : undefined,
-        giftAllocated: selectedGift || undefined,
+        giftAllocated: claimedGift?.name || undefined,
         notes: billNotes || undefined,
         discountAuthorizedBy: discountAuthorizedBy || undefined,
       })
@@ -680,7 +710,10 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
           ? `Zero-Value Invoice Completed • ${sale.invoiceNo}`
           : `Completed Sale • ${sale.invoiceNo}`
       )
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Checkout failed. Verify the invoice before retrying.')
     } finally {
+      paymentLock.current = false
       setIsProcessingPayment(false)
     }
   }
@@ -688,1031 +721,285 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
   const handleStartNewBill = () => {
     setCompletedSale(null)
     clearCart()
+    setMobileTab('catalog')
+    setBarcodeInput('')
+    setSearchQuery('')
+    setPaymentMethod('Cash')
     barcodeInputRef.current?.focus()
   }
 
   const currentInvoiceNo = `${settings.invoicePrefix}${String(usePosStore.getState().sales.length + 4329).padStart(6, '0')}`
 
+  const money = (amount: number) => Number(amount || 0).toLocaleString('en-IN', { style: 'currency', currency: 'INR', minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  const btn = 'inline-flex items-center justify-center gap-1.5 rounded-xl border border-[#DED5C8] bg-white text-[#3B332C] text-xs sm:text-[13px] font-bold min-h-10 px-3 py-1.5 hover:bg-[#FAF7F2] focus-visible:outline-2 focus-visible:outline-[#C89B62] disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer'
+  const primary = 'inline-flex items-center justify-center gap-2 rounded-xl bg-[#161210] text-[#E8C99B] text-xs sm:text-sm font-bold min-h-11 px-4 py-2 hover:bg-[#2A221D] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#C89B62] disabled:opacity-40 disabled:cursor-not-allowed transition cursor-pointer'
+  const field = 'w-full min-w-0 min-h-11 rounded-xl border border-[#DED5C8] bg-[#FAF9F7] px-3 text-sm sm:text-[13px] font-medium text-[#1A1411] placeholder:text-[#8C8177] outline-none focus:border-[#C89B62] focus:bg-white focus:ring-2 focus:ring-[#C89B62]/20 transition'
+  const openPayment = () => {
+    if (!activeCart.length || couponValidationError || couponValidating) return
+    setUpiConfirmedByCashier(false)
+    setIsPaymentModalOpen(true)
+  }
+  const resetBillUI = () => {
+    setAppliedCoupon(null); setCouponValidationError(null); setCouponValidating(false); setCheckoutIdempotencyKey('')
+    setDiscountAuthorizedBy(null); setBillNotes(''); setUpiConfirmedByCashier(false)
+    handleClearCustomer()
+  }
+  const handleHold = () => {
+    if (!activeCart.length) return
+    // The existing held-bill store only preserves items and customer.
+    if (appliedCoupon || billDiscountPercent || claimedGift || voucherDiscountAmount || billNotes.trim()) {
+      toast.error('Remove coupons, discounts, gifts or notes before holding this bill. They are not saved by the held-bill system.')
+      return
+    }
+    if (!selectedCustomer && (inlinePhone.trim() || inlineName.trim())) {
+      toast.error('Attach the customer before holding this bill.')
+      return
+    }
+    holdCurrentBill()
+    resetBillUI()
+    toast.success('Bill placed on hold')
+  }
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (cameraOpen || isPaymentModalOpen || completedSale || isHeldBillsModalOpen || isCustomerModalOpen || isDiscountModalOpen || isGiftModalOpen || isNotesModalOpen || isApplyCouponOpen || isBarcodePrintModalOpen || sizeSelectProduct || isProcessingPayment) return
+      if (e.key === 'F2') { e.preventDefault(); setMobileTab('catalog'); requestAnimationFrame(() => { barcodeInputRef.current?.focus(); barcodeInputRef.current?.select() }) }
+      else if (e.key === 'F6') { e.preventDefault(); handleHold() }
+      else if (e.key === 'F9') { e.preventDefault(); openPayment() }
+    }
+    window.addEventListener('keydown', handleKeyDown)
+    return () => window.removeEventListener('keydown', handleKeyDown)
+  })
+
   return (
-    <div className="min-h-full lg:h-full flex flex-col p-2 sm:p-4 gap-2.5 sm:gap-3 bg-[#F4F6F8] select-none animate-in fade-in duration-200 overflow-visible lg:overflow-hidden">
-      {/* 1. TOP HEADER BANNER (Ultra-Responsive & Touch Friendly) */}
-      <div className="flex items-center justify-between gap-2 shrink-0 bg-white/90 backdrop-blur-sm px-3 sm:px-4 py-2 sm:py-2.5 rounded-2xl border border-[#E7E9ED] shadow-2xs">
-        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-emerald-50 border border-emerald-200/80 flex items-center justify-center text-[#12833C] shadow-2xs shrink-0">
-            <ShoppingCart className="h-4 w-4 sm:h-5 sm:w-5" />
+    <div className={'w-full min-w-0 min-h-full lg:h-full flex flex-col gap-3 sm:gap-4 p-3 sm:p-5 bg-[#F6F2EC] lg:overflow-hidden ' + (mobileTab==='catalog' && activeCart.length ? 'pb-40 md:pb-24 lg:pb-4' : 'pb-24 md:pb-4')}>
+      <header className="shrink-0 flex flex-wrap items-center justify-between gap-2.5 sm:gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 flex-wrap">
+            <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight text-[#1A1411]">POS Billing</h1>
+            <span className={'text-[11px] font-bold rounded-full px-2.5 py-0.5 border ' + (serverAuthenticated ? 'bg-white border-[#EAE2D6] text-[#5C411C]' : 'bg-amber-50 border-amber-200 text-amber-900')}>{serverAuthenticated ? 'Live Sync' : 'Local Session'}</span>
           </div>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h2 className="text-base sm:text-xl font-black text-[#17212B] tracking-tight truncate">
-                POS Billing
-              </h2>
-              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] sm:text-[11px] font-bold">
-                <span className="w-1.5 h-1.5 sm:w-2 sm:h-2 rounded-full bg-emerald-500 animate-pulse" />
-                Online
-              </span>
-              <span className="hidden md:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-xl bg-emerald-50/70 text-emerald-800 border border-emerald-200 text-[11px] font-semibold">
-                <Printer className="h-3.5 w-3.5 text-[#12833C]" />
-                <span>Printer: Connected</span>
-                <Check className="h-3 w-3 text-[#12833C]" />
-              </span>
-            </div>
-            <p className="hidden sm:block text-[11px] sm:text-xs text-[#64748B] font-medium truncate">
-              Scan barcode or search products to add to bill
-            </p>
-          </div>
+          <p className="text-xs sm:text-[13px] text-[#6E655D] mt-0.5">{currentDateStr} {currentTimeStr && '· ' + currentTimeStr}</p>
         </div>
-
-        {/* Right Header Actions: Return & Exchange, Print Labels, and Desktop Clock */}
-        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* Return & Exchange Header Button */}
-          <button
-            type="button"
-            onClick={() => onNavigate?.('returns')}
-            className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-[11px] sm:text-xs font-bold transition cursor-pointer shadow-2xs active:scale-95"
-            title="Open Return & Exchange Window"
-          >
-            <RotateCcw className="h-3.5 w-3.5 text-amber-700" />
-            <span className="hidden sm:inline">Return & Exchange</span>
-            <span className="sm:hidden">Exchange</span>
-          </button>
-
-          {/* Print Labels Button */}
-          <button
-            type="button"
-            onClick={() => {
-              setBarcodePrintProduct(null)
-              setIsBarcodePrintModalOpen(true)
-            }}
-            className="inline-flex items-center gap-1 px-2.5 py-1 sm:py-1.5 bg-white border border-[#E7E9ED] rounded-xl text-[11px] sm:text-xs font-bold text-slate-700 shadow-2xs hover:bg-slate-50 transition cursor-pointer active:scale-95"
-            title="Print Barcode Labels"
-          >
-            <Tag className="h-3.5 w-3.5 text-[#C9A45A]" />
-            <span className="hidden md:inline">Print Labels</span>
-          </button>
-
-          {/* Desktop Live Date & Time pill */}
-          <div className="hidden lg:flex items-center gap-2 px-3 py-1.5 bg-white border border-[#E7E9ED] rounded-xl text-xs font-semibold text-[#17212B] shadow-2xs">
-            <Calendar className="h-3.5 w-3.5 text-[#C9A45A]" />
-            <span className="text-[11px] font-bold text-slate-700">{currentDateStr || 'Tue, 17 Nov 2026'}</span>
-            <span className="text-slate-300">|</span>
-            <Clock className="h-3.5 w-3.5 text-[#12833C]" />
-            <span className="text-[11px] font-mono font-bold text-slate-700">{currentTimeStr || '06:43 PM'}</span>
-          </div>
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <button type="button" className={btn + ' flex-1 sm:flex-none'} onClick={() => setIsHeldBillsModalOpen(true)}><PlayCircle className="size-4 shrink-0 text-[#8A652F]"/>Held ({heldBills.length})</button>
+          <button type="button" className={btn + ' flex-1 sm:flex-none'} onClick={() => onNavigate?.('returns')} disabled={!onNavigate}><RotateCcw className="size-4 shrink-0 text-[#6E655D]"/>Returns</button>
+          <button type="button" className={btn + ' flex-1 sm:flex-none'} onClick={() => { setBarcodePrintProduct(null); setIsBarcodePrintModalOpen(true) }}><Tag className="size-4 shrink-0 text-[#8A652F]"/>Labels</button>
         </div>
+      </header>
+
+      <div className="lg:hidden shrink-0 grid grid-cols-2 p-1 rounded-2xl bg-white border border-[#EAE2D6] shadow-2xs gap-1">
+        <button type="button" aria-pressed={mobileTab === 'catalog'} onClick={() => setMobileTab('catalog')} className={'min-h-11 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition cursor-pointer ' + (mobileTab === 'catalog' ? 'bg-[#161210] text-[#E8C99B]' : 'text-[#6E655D]')}><Barcode className="size-4"/>Products ({filteredProducts.length})</button>
+        <button type="button" aria-pressed={mobileTab === 'cart'} onClick={() => setMobileTab('cart')} className={'min-h-11 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 transition cursor-pointer ' + (mobileTab === 'cart' ? 'bg-[#161210] text-[#E8C99B]' : 'text-[#6E655D]')}><ShoppingCart className="size-4"/>Current Bill ({totalQuantityCount})</button>
       </div>
 
-      {/* MOBILE SEGMENTED TAB SWITCHER (< lg:) */}
-      <div className="lg:hidden flex items-center bg-white border border-[#E7E9ED] p-1 rounded-xl shrink-0">
-        <button
-          onClick={() => setMobileTab('catalog')}
-          className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-            mobileTab === 'catalog'
-              ? 'bg-[#0D1117] text-[#E5BB59] shadow-sm'
-              : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <Barcode className="h-4 w-4" />
-          <span>Catalog & Scan</span>
-        </button>
-        <button
-          onClick={() => setMobileTab('cart')}
-          className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer ${
-            mobileTab === 'cart'
-              ? 'bg-[#0D1117] text-[#E5BB59] shadow-sm'
-              : 'text-slate-600 hover:bg-slate-100'
-          }`}
-        >
-          <ShoppingCart className="h-4 w-4" />
-          <span>Current Bill ({totalItemsCount})</span>
-          <span className="font-mono text-emerald-600 font-extrabold ml-1">₹{grandTotal}</span>
-        </button>
-      </div>
-
-      {/* 2. MAIN 2-PANEL POS INTERFACE */}
-      <div className="flex-1 flex flex-col lg:flex-row gap-3 min-h-0 overflow-visible lg:overflow-hidden">
-        {/* ========================================================
-            LEFT PANEL: DUAL SEARCH, CATEGORIES, 5-COL GRID & STATS
-           ======================================================== */}
-        <div
-          className={`w-full lg:w-[61%] xl:w-[63%] flex flex-col bg-white rounded-2xl border border-[#E7E9ED] shadow-2xs overflow-visible lg:overflow-hidden lg:h-full ${
-            mobileTab === 'cart' ? 'hidden lg:flex' : 'flex'
-          }`}
-        >
-          {/* Top Control Bar: Responsive Barcode & Search Inputs */}
-          <div className="p-2.5 sm:p-3 border-b border-[#E7E9ED] space-y-2 shrink-0 bg-white">
-            {/* Desktop Dual Barcode & Search Inputs (>= sm:) */}
-            <div className="hidden sm:flex items-center gap-2">
-              {/* Left Barcode Input with Gold Highlight Border */}
-              <form onSubmit={handleBarcodeSubmit} className="flex-1 relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-[#C9A45A]">
-                  <Barcode className="h-5 w-5" />
+      <div className="flex-1 min-h-0 min-w-0 lg:grid lg:grid-cols-[minmax(0,1.35fr)_minmax(355px,415px)] xl:grid-cols-[minmax(0,1.45fr)_minmax(390px,445px)] gap-3.5 sm:gap-4">
+        <section className={'min-w-0 rounded-2xl bg-white border border-[#EAE2D6] shadow-xs lg:h-full lg:min-h-0 flex-col lg:flex overflow-hidden ' + (mobileTab === 'catalog' ? 'flex' : 'hidden')}>
+          <div className="p-3 sm:p-4 border-b border-[#EAE2D6] bg-[#FAF7F2]/60 space-y-2.5 shrink-0">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <h2 className="text-sm sm:text-base font-extrabold text-[#1A1411]">Product Catalog</h2>
+                <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-white border border-[#EAE2D6] text-[#6E655D] num-tabular">{filteredProducts.length} items</span>
+              </div>
+              <span className="hidden xl:inline-flex text-[11px] font-medium text-[#8C8177]">Shortcuts: F2 Scan · F6 Hold · F9 Pay</span>
+            </div>
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-2">
+              <form onSubmit={handleBarcodeSubmit} className="relative min-w-0 flex items-center gap-1.5">
+                <div className="relative flex-1 min-w-0">
+                  <Barcode className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-[#8A652F] pointer-events-none"/>
+                  <input ref={barcodeInputRef} aria-label="Scan or enter product barcode" type="text" value={barcodeInput} onChange={e => setBarcodeInput(e.target.value)} placeholder="Scan / enter barcode (F2)" autoComplete="off" className={field + ' pl-9 font-mono border-[#C89B62]/70 bg-white'} />
                 </div>
-                <input
-                  ref={barcodeInputRef}
-                  type="text"
-                  value={barcodeInput}
-                  onChange={(e) => setBarcodeInput(e.target.value)}
-                  placeholder="Scan or enter barcode..."
-                  className="w-full pl-10 pr-9 py-2 bg-white border-2 border-[#C9A45A]/70 focus:border-[#C9A45A] focus:ring-2 focus:ring-[#C9A45A]/20 rounded-xl text-xs font-mono font-bold text-[#17212B] outline-none shadow-xs transition-all"
-                />
-                <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-slate-400">
-                  <ScanLine className="h-4 w-4 text-[#C9A45A]" />
-                </div>
+                <button type="submit" aria-label="Add barcode" className={primary + ' min-w-11 px-3'} disabled={!barcodeInput.trim()}><Plus className="size-4"/></button>
+                <button type="button" aria-label="Scan with camera" title="Scan with camera" onClick={()=>setCameraOpen(true)} className={btn+' min-w-11 min-h-11 px-3'}><ScanLine className="size-4"/></button>
               </form>
-
-              <span className="text-xs font-bold text-slate-400 uppercase px-0.5 shrink-0">
-                or
-              </span>
-
-              {/* Right Search Input */}
-              <div className="relative w-44 sm:w-56 shrink-0">
-                <Search className="h-4 w-4 absolute left-3 top-2.5 text-slate-400" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search products..."
-                  className="w-full pl-9 pr-3 py-2 bg-[#F8FAFC] border border-[#E7E9ED] focus:border-[#12833C] rounded-xl text-xs outline-none transition-colors"
-                />
+              <div className="relative min-w-0">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-[#8C8177] pointer-events-none"/>
+                <input aria-label="Search products" type="search" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder="Search name, SKU or barcode..." className={field + ' pl-9 bg-white'} />
               </div>
             </div>
-
-            {/* Mobile Unified Smart Search & Barcode Bar (< sm:) */}
-            <div className="sm:hidden flex items-center gap-1.5">
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault()
-                  if (barcodeInput) handleBarcodeSubmit(e)
-                }}
-                className="flex-1 relative"
-              >
-                <Search className="h-4 w-4 absolute left-3 top-2.5 text-slate-400" />
-                <input
-                  type="text"
-                  value={searchQuery || barcodeInput}
-                  onChange={(e) => {
-                    const val = e.target.value
-                    setSearchQuery(val)
-                    setBarcodeInput(val)
-                  }}
-                  placeholder="Search name, barcode, SKU..."
-                  className="w-full pl-9 pr-9 py-2 bg-[#F8FAFC] border border-[#E7E9ED] focus:border-[#12833C] rounded-xl text-xs outline-none transition"
-                />
-                <button
-                  type="button"
-                  onClick={() => barcodeInputRef.current?.focus()}
-                  className="absolute right-2.5 top-2 text-[#C9A45A]"
-                  title="Scan barcode"
-                >
-                  <Barcode className="h-4 w-4" />
-                </button>
-              </form>
-            </div>
-
-            {/* Scan Feedback Banner */}
-            {scanFeedback && (
-              <div
-                className={`p-2 rounded-xl text-xs font-bold flex items-center justify-between animate-in fade-in slide-in-from-top-1 duration-150 ${
-                  scanFeedback.type === 'success'
-                    ? 'bg-emerald-50 text-emerald-800 border border-emerald-300'
-                    : 'bg-rose-50 text-rose-800 border border-rose-300'
-                }`}
-              >
-                <div className="flex items-center gap-1.5">
-                  {scanFeedback.type === 'success' ? (
-                    <CheckCircle2 className="h-4 w-4 text-[#12833C]" />
-                  ) : (
-                    <AlertCircle className="h-4 w-4 text-[#C73535]" />
-                  )}
-                  <span>{scanFeedback.message}</span>
-                </div>
-                <span className="text-[10px] text-slate-400 font-mono">USB Auto-Scan</span>
+            {scanFeedback && <div role="status" className={'rounded-xl px-3 py-2 text-xs sm:text-sm font-medium flex items-center gap-2 ' + (scanFeedback.type === 'success' ? 'bg-[#FAF6EE] border border-[#DFC9AA] text-[#6E4E21]' : 'bg-rose-50 border border-rose-200 text-rose-800')}>{scanFeedback.type === 'success' ? <CheckCircle2 className="size-4 shrink-0"/> : <AlertCircle className="size-4 shrink-0"/>}<span className="break-words min-w-0">{scanFeedback.message}</span></div>}
+            <div className="flex gap-2 min-w-0 items-center">
+              <div className="flex min-w-0 flex-1 gap-1.5 overflow-x-auto pb-0.5">
+                {[{id:'all', name:'All'}, ...categories].map(cat => <button key={cat.id} type="button" aria-pressed={selectedCategory === cat.id} onClick={() => setSelectedCategory(cat.id)} className={'shrink-0 min-h-9 px-3 rounded-xl border text-xs font-bold transition cursor-pointer ' + (selectedCategory === cat.id ? 'bg-[#161210] text-[#E8C99B] border-[#161210]' : 'bg-white border-[#EAE2D6] text-[#6E655D] hover:bg-[#FAF7F2] hover:text-[#1A1411]')}>{cat.name}</button>)}
               </div>
-            )}
-
-            {/* Category Tabs & Mobile View Mode Toggle */}
-            <div className="flex items-center justify-between gap-1.5 pt-0.5">
-              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 scrollbar-none flex-1 touch-pan-x">
-                <button
-                  onClick={() => setSelectedCategory('all')}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition-all cursor-pointer ${
-                    selectedCategory === 'all'
-                      ? 'bg-[#0D1117] text-[#E5BB59] shadow-sm'
-                      : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-                  }`}
-                >
-                  All
-                </button>
-                {categories.map((cat) => (
-                  <button
-                    key={cat.id}
-                    onClick={() => setSelectedCategory(cat.id)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold shrink-0 transition-all cursor-pointer flex items-center gap-1.5 ${
-                      selectedCategory === cat.id
-                        ? 'bg-[#0D1117] text-[#E5BB59] shadow-sm'
-                        : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200/80'
-                    }`}
-                  >
-                    <span>{cat.name}</span>
-                  </button>
-                ))}
-              </div>
-
-              {/* Mobile View Toggle (Grid vs List) */}
-              <div className="sm:hidden flex items-center bg-slate-100 p-0.5 rounded-xl border border-slate-200 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setMobileViewMode('grid')}
-                  className={`p-1.5 rounded-lg transition ${
-                    mobileViewMode === 'grid'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-400 hover:text-slate-600'
-                  }`}
-                  title="Grid View"
-                >
-                  <LayoutGrid className="h-3.5 w-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMobileViewMode('list')}
-                  className={`p-1.5 rounded-lg transition ${
-                    mobileViewMode === 'list'
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-400 hover:text-slate-600'
-                  }`}
-                  title="List View"
-                >
-                  <List className="h-3.5 w-3.5" />
-                </button>
+              <div className="shrink-0 flex rounded-xl border border-[#EAE2D6] bg-white p-0.5 gap-0.5">
+                <button type="button" aria-label="Grid view" aria-pressed={mobileViewMode === 'grid'} onClick={() => setMobileViewMode('grid')} className={'size-8 rounded-lg flex items-center justify-center transition cursor-pointer ' + (mobileViewMode === 'grid' ? 'bg-[#161210] text-[#E8C99B]' : 'text-[#8C8177] hover:text-[#1A1411]')}><LayoutGrid className="size-4"/></button>
+                <button type="button" aria-label="List view" aria-pressed={mobileViewMode === 'list'} onClick={() => setMobileViewMode('list')} className={'size-8 rounded-lg flex items-center justify-center transition cursor-pointer ' + (mobileViewMode === 'list' ? 'bg-[#161210] text-[#E8C99B]' : 'text-[#8C8177] hover:text-[#1A1411]')}><List className="size-4"/></button>
               </div>
             </div>
           </div>
-
-          {/* Product Cards Container: Full-page natural flow on mobile (< lg:), internal scroll on desktop (>= lg:) */}
-          <div className="overflow-visible lg:overflow-y-auto lg:flex-1 overscroll-contain p-2.5 sm:p-3.5 pb-28 lg:pb-3.5">
-            {/* 1. Mobile List View Mode (< sm:) */}
-            {mobileViewMode === 'list' && (
-              <div className="sm:hidden space-y-2">
-                {filteredProducts.map((product) => {
-                  const isOutOfStock = product.currentStock <= 0
-                  const isFav = !!favorites[product.id]
-
-                  return (
-                    <div
-                      key={product.id}
-                      onClick={() => handleProductCardClick(product)}
-                      className={`p-2.5 rounded-xl border bg-white flex items-center justify-between gap-2.5 cursor-pointer active:scale-[0.99] transition shadow-2xs ${
-                        isOutOfStock
-                          ? 'opacity-50 border-slate-200 bg-slate-50'
-                          : 'border-[#E7E9ED] hover:border-[#12833C]'
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-12 h-12 rounded-xl bg-slate-50/80 border border-slate-200/80 p-1 flex items-center justify-center shrink-0">
-                          <ProductGarmentVisual product={product} className="h-10 w-10" />
-                        </div>
-                        <div className="min-w-0">
-                          <h4 className="text-xs font-bold text-[#17212B] truncate">{product.name}</h4>
-                          <div className="flex items-center gap-1.5 mt-0.5 text-[10px] text-slate-400">
-                            <span className="font-mono">[{product.barcode}]</span>
-                            <span>•</span>
-                            <span className="font-semibold text-emerald-700">Stock: {product.currentStock}</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center gap-2 shrink-0">
-                        <div className="text-right">
-                          <div className="text-xs font-black text-[#17212B]">₹{product.sellingPrice}</div>
-                        </div>
-                        <button
-                          type="button"
-                          disabled={isOutOfStock}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            handleProductCardClick(product)
-                          }}
-                          className="w-7 h-7 rounded-lg bg-[#12833C] hover:bg-[#0e6d31] text-white flex items-center justify-center shadow-xs active:scale-90 transition cursor-pointer"
-                        >
-                          <Plus className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            )}
-
-            {/* 2. Grid View Mode (Default & on desktop) */}
-            <div
-              className={`${
-                mobileViewMode === 'list' ? 'hidden sm:grid' : 'grid'
-              } grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-2 sm:gap-3 auto-rows-max content-start`}
-            >
-              {filteredProducts.map((product) => {
-                const isOutOfStock = product.currentStock <= 0
+          <div className="min-w-0 lg:flex-1 lg:min-h-0 lg:overflow-y-auto p-3 sm:p-4">
+            {filteredProducts.length === 0 && <div className="p-10 text-center text-[#6E655D]"><ShoppingBag className="mx-auto mb-3 size-9 text-[#C89B62]"/><h3 className="font-bold text-sm text-[#1A1411]">No products found</h3><p className="text-xs mt-1">Try a different search or category.</p><button type="button" className={btn + ' mt-4'} onClick={() => {setSearchQuery('');setSelectedCategory('all')}}>Clear filters</button></div>}
+            <div className={mobileViewMode === 'grid' ? 'grid grid-cols-2 sm:grid-cols-[repeat(auto-fill,minmax(160px,1fr))] gap-2.5 sm:gap-3' : 'grid grid-cols-1 gap-2'}>
+              {filteredProducts.map(product => {
+                const out = product.currentStock <= 0
+                const low = !out && product.currentStock <= product.minStockThreshold
                 const isFav = !!favorites[product.id]
-
-                return (
-                  <div
-                    key={product.id}
-                    onClick={() => handleProductCardClick(product)}
-                    className={`bg-white rounded-xl sm:rounded-2xl border p-2 sm:p-2.5 transition-all duration-150 flex flex-col justify-between text-left cursor-pointer group relative shadow-2xs hover:shadow-md hover:border-[#12833C] active:scale-[0.98] ${
-                      isOutOfStock
-                        ? 'bg-slate-50/70 border-slate-200 opacity-60 cursor-not-allowed'
-                        : 'border-[#E7E9ED]'
-                    }`}
-                  >
-                    {/* Top Right Heart Favorite Button */}
-                    <button
-                      type="button"
-                      onClick={(e) => toggleFavorite(e, product.id)}
-                      className="absolute top-1.5 right-1.5 sm:top-2 sm:right-2 p-1 text-slate-300 hover:text-rose-500 rounded-full transition z-10 cursor-pointer"
-                      title="Favorite item"
-                    >
-                      <Heart
-                        className={`h-3.5 w-3.5 sm:h-4 sm:w-4 transition-colors ${
-                          isFav ? 'text-rose-500 fill-rose-500' : 'text-slate-300'
-                        }`}
-                      />
-                    </button>
-
-                    {/* UNCROPPED Clothing Visual */}
-                    <div className="w-full h-18 sm:h-22 xl:h-26 flex items-center justify-center p-1 rounded-lg sm:rounded-xl bg-slate-50/60 group-hover:bg-emerald-50/20 transition-colors mb-1.5">
-                      <ProductGarmentVisual product={product} />
-                    </div>
-
-                    {/* Title & Price */}
-                    <div className="min-w-0">
-                      <h4 className="text-[11px] sm:text-[12px] font-bold text-[#17212B] line-clamp-1 group-hover:text-[#12833C] transition">
-                        {product.name}
-                      </h4>
-                      <div className="text-xs sm:text-sm font-black text-[#17212B] num-tabular mt-0.5">
-                        ₹{product.sellingPrice}
-                      </div>
-                    </div>
-
-                    {/* Bottom Stock Badge & Action Buttons */}
-                    <div className="flex items-center justify-between mt-1.5 pt-1.5 border-t border-slate-100">
-                      <span className="text-[9px] sm:text-[10px] font-bold px-1.5 sm:px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200/50">
-                        {product.currentStock} left
+                const list = mobileViewMode === 'list'
+                return <article key={product.id} className={'min-w-0 border rounded-2xl bg-white transition hover:border-[#C89B62] hover:shadow-sm ' + (list ? 'flex flex-wrap min-[480px]:flex-nowrap items-center gap-3 p-2.5' : 'flex flex-col p-2.5 gap-2') + (out ? ' opacity-60 border-stone-200' : ' border-[#EAE2D6]')}>
+                  <button type="button" disabled={out} aria-label={'Add ' + product.name} onClick={() => handleProductCardClick(product)} className={'relative shrink-0 rounded-xl bg-[#FAF7F2] border border-[#F0E9DF] flex items-center justify-center overflow-hidden cursor-pointer ' + (list ? 'size-16' : 'w-full aspect-[4/3]')}>
+                    <ProductGarmentVisual product={product} className={list ? 'size-14' : 'w-full h-full object-contain'}/>
+                    {!list && (
+                      <span className={'absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded-md text-[10px] font-bold num-tabular border ' + (out ? 'bg-rose-50 text-rose-700 border-rose-200' : low ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-white/95 text-[#3B332C] border-[#EAE2D6]')}>
+                        {out ? 'Out' : `${product.currentStock} left`}
                       </span>
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setBarcodePrintProduct(product)
-                            setIsBarcodePrintModalOpen(true)
-                          }}
-                          className="w-5 h-5 sm:w-6 sm:h-6 rounded-lg text-slate-400 hover:text-[#C9A45A] hover:bg-slate-100 flex items-center justify-center transition"
-                          title="Print Barcode Labels"
-                        >
-                          <Tag className="h-3 w-3" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isOutOfStock}
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            handleProductCardClick(product)
-                          }}
-                          className="w-6 h-6 sm:w-6 sm:h-6 rounded-lg bg-[#12833C] hover:bg-[#0e6d31] text-white flex items-center justify-center shadow-xs cursor-pointer active:scale-90 transition shrink-0"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                        </button>
+                    )}
+                  </button>
+                  <div className="min-w-0 flex-1 flex flex-col justify-between">
+                    <div>
+                      <button type="button" disabled={out} onClick={() => handleProductCardClick(product)} className="block text-left w-full font-bold text-[13px] text-[#1A1411] leading-snug line-clamp-2 hover:underline break-words cursor-pointer">{product.name}</button>
+                      <div className="flex items-center gap-1.5 mt-1 flex-wrap">
+                        {product.size && <span className="text-[10px] font-semibold px-1.5 py-0.2 rounded bg-stone-100 text-[#6E655D]">{product.size}</span>}
+                        <span className="text-[10px] font-mono text-[#8C8177] truncate">{product.barcode}</span>
                       </div>
+                    </div>
+                    {list && <p className={'text-[11px] mt-1 font-semibold ' + (out ? 'text-rose-700' : low ? 'text-amber-700' : 'text-[#6E655D]')}>{out ? 'Out of stock' : product.currentStock + ' in stock'}</p>}
+                  </div>
+                  <div className={'flex items-center gap-1.5 ' + (list ? 'w-full justify-between min-[480px]:w-auto shrink-0' : 'pt-2 border-t border-[#F2ECE3] justify-between')}>
+                    <div className="text-[15px] font-extrabold text-[#1A1411] tabular-nums">{money(product.sellingPrice)}</div>
+                    <div className="flex items-center gap-1">
+                      <button type="button" aria-label={'Print label for ' + product.name} title="Print barcode label" className="size-8 rounded-lg flex items-center justify-center text-[#6E655D] hover:bg-[#FAF7F2] cursor-pointer" onClick={() => {setBarcodePrintProduct(product);setIsBarcodePrintModalOpen(true)}}><Tag className="size-3.5"/></button>
+                      <button type="button" aria-label={'Favorite ' + product.name} aria-pressed={isFav} title="Favorite" onClick={e => toggleFavorite(e, product.id)} className="size-8 rounded-lg flex items-center justify-center hover:bg-[#FAF7F2] cursor-pointer"><Heart className={'size-3.5 ' + (isFav ? 'fill-rose-500 text-rose-500' : 'text-[#8C8177]')}/></button>
+                      <button type="button" disabled={out} aria-label={'Add one ' + product.name} onClick={() => handleProductCardClick(product)} className="size-9 shrink-0 rounded-xl bg-[#161210] text-[#E8C99B] flex items-center justify-center hover:bg-[#2A221D] disabled:opacity-40 cursor-pointer transition active:scale-95"><Plus className="size-4"/></button>
                     </div>
                   </div>
-                )
+                </article>
               })}
             </div>
           </div>
+          <footer className="hidden lg:flex flex-wrap gap-3 justify-between items-center shrink-0 px-4 py-2.5 border-t border-[#EAE2D6] bg-[#FAF7F2]/60 text-xs font-medium text-[#6E655D]">
+            <span>{totalQuantityCount} units · {totalItemsCount} lines</span><button type="button" onClick={() => setIsGiftModalOpen(true)} className="inline-flex items-center gap-1.5 font-bold text-[#8A652F] hover:underline cursor-pointer"><Gift className="size-3.5"/>{claimedGift ? 'Gift Claimed' : eligibleGifts.length ? 'Gift Offer Available' : 'Gift Offers'}</button>
+          </footer>
+        </section>
 
-          {/* Bottom Summary Strip: Hidden on mobile so catalog gets full viewport height */}
-          <div className="hidden lg:grid p-3 bg-white border-t border-[#E7E9ED] grid-cols-2 md:grid-cols-4 gap-2.5 shrink-0">
-            {/* Total Items */}
-            <div className="flex items-center gap-2.5 p-2 bg-[#F8FAFC] border border-[#E7E9ED] rounded-xl">
-              <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
-                <ShoppingBag className="h-4 w-4" />
-              </div>
+        <section className={'min-w-0 bg-white rounded-2xl border border-[#EAE2D6] shadow-xs lg:h-full lg:min-h-0 flex-col lg:flex overflow-hidden ' + (mobileTab === 'cart' ? 'flex' : 'hidden')}>
+          <div className="px-3.5 sm:px-4 py-3 border-b border-[#EAE2D6] bg-[#FAF7F2]/80 shrink-0">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <div className="min-w-0">
-                <div className="text-[11px] text-slate-500 font-medium">Total Items</div>
-                <div className="text-sm font-black text-[#17212B] num-tabular leading-tight">
-                  {totalItemsCount}
-                </div>
+                <h2 className="text-base sm:text-lg font-extrabold text-[#1A1411]">Current Bill</h2>
+                <div className="text-xs text-[#6E655D] mt-0.5 flex items-center gap-1.5 flex-wrap">Invoice <CopyableInvoice invoiceNo={currentInvoiceNo}/></div>
               </div>
-            </div>
-
-            {/* Total Qty */}
-            <div className="flex items-center gap-2.5 p-2 bg-[#F8FAFC] border border-[#E7E9ED] rounded-xl">
-              <div className="w-8 h-8 rounded-lg bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0">
-                <Layers className="h-4 w-4" />
+              <div className="flex gap-1.5">
+                <button type="button" disabled={!activeCart.length} className={btn + ' min-h-9 px-2.5'} onClick={handleHold}><PauseCircle className="size-3.5 text-[#8A652F]"/>Hold</button>
+                <button type="button" disabled={!activeCart.length && !appliedCoupon} onClick={() => { if(!window.confirm('Clear the current bill?')) return; clearCart(); resetBillUI(); toast.info('Bill cleared') }} className={btn + ' min-h-9 px-2.5 text-rose-700 hover:bg-rose-50'}><Trash2 className="size-3.5"/>Clear</button>
               </div>
-              <div className="min-w-0">
-                <div className="text-[11px] text-slate-500 font-medium">Total Qty</div>
-                <div className="text-sm font-black text-[#17212B] num-tabular leading-tight">
-                  {totalQuantityCount}
-                </div>
-              </div>
-            </div>
-
-            {/* Savings */}
-            <div className="flex items-center gap-2.5 p-2 bg-[#F8FAFC] border border-[#E7E9ED] rounded-xl">
-              <div className="w-8 h-8 rounded-lg bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
-                <Tag className="h-4 w-4" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-[11px] text-slate-500 font-medium">Savings</div>
-                <div className="text-sm font-black text-[#17212B] num-tabular leading-tight">
-                  ₹{totalSavings.toFixed(0)}
-                </div>
-              </div>
-            </div>
-
-            {/* Eligible for Free Gift Pill with 3D Gift Box */}
-            <div
-              onClick={() => setIsGiftModalOpen(true)}
-              className="flex items-center gap-2 p-1.5 px-2 bg-gradient-to-r from-[#FFFBEB] to-[#FEF3C7] border border-[#C9A45A]/40 rounded-xl cursor-pointer hover:border-[#C9A45A] transition shadow-2xs hover:shadow-xs active:scale-98"
-              title="Touch to select & claim free gift"
-            >
-              <img
-                src={giftBoxImg}
-                alt="Gift Scheme"
-                className="w-7 h-7 object-contain drop-shadow-sm shrink-0"
-              />
-              <div className="min-w-0 flex-1">
-                <div className="text-[11px] font-black text-[#854D0E] truncate leading-tight flex items-center gap-1.5">
-                  <span>{claimedGift ? '🎁 Free Gift Claimed!' : 'Eligible for Free Gift!'}</span>
-                  {claimedGift && (
-                    <span className="text-[9px] bg-emerald-700 text-white font-extrabold px-1.5 py-0.2 rounded">
-                      PRICE MINUS
-                    </span>
-                  )}
-                </div>
-                <div className="text-[10px] text-[#A16207] truncate">
-                  {claimedGift ? claimedGift.name : eligibleGifts.length > 0 ? eligibleGifts[0].giftName : 'On purchases above ₹2,000'}
-                </div>
-              </div>
-              <ArrowRight className="h-3 w-3 text-[#854D0E] shrink-0" />
             </div>
           </div>
-        </div>
-
-        {/* ========================================================
-            RIGHT PANEL: CURRENT BILL, CART LIST, ACTIONS & TOTAL
-           ======================================================== */}
-        <div
-          className={`w-full lg:w-[39%] xl:w-[37%] flex flex-col bg-white rounded-2xl border border-[#E7E9ED] shadow-2xs overflow-visible lg:overflow-hidden lg:h-full ${
-            mobileTab === 'catalog' ? 'hidden lg:flex' : 'flex'
-          }`}
-        >
-          {/* Cart Header */}
-          <div className="p-3.5 border-b border-[#E7E9ED] space-y-2.5 shrink-0 bg-gradient-to-b from-slate-50/70 to-white">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className="w-9 h-9 rounded-xl bg-white border border-slate-200 shadow-2xs flex items-center justify-center p-1 shrink-0">
-                  <img src={alanLogoImg} alt="Alan Bill Logo" className="h-full w-auto object-contain" />
+          <div className="min-w-0 lg:flex-1 lg:min-h-0 lg:overflow-y-auto">
+            <div className="p-3 sm:p-3.5 space-y-2.5 border-b border-[#F0E9DF]">
+              <div className="flex justify-between items-center gap-2"><h3 className="font-bold text-xs uppercase tracking-wider text-[#6E655D]">Customer</h3><button type="button" onClick={() => setIsCustomerModalOpen(true)} className="font-bold text-xs text-[#8A652F] hover:underline flex items-center gap-1 cursor-pointer"><UserPlus className="size-3.5"/>Find / Add</button></div>
+              {selectedCustomer ? <div className="flex gap-2.5 items-center p-2.5 rounded-xl bg-[#FAF6EE] border border-[#E5D3B8]">
+                <div className="size-9 rounded-full bg-[#161210] flex items-center justify-center font-bold text-xs text-[#E8C99B] shrink-0">{selectedCustomer.name.slice(0,1).toUpperCase()}</div>
+                <div className="flex-1 min-w-0"><div className="font-bold text-xs sm:text-[13px] text-[#1A1411] break-words">{selectedCustomer.name}</div><div className="text-[11px] text-[#6E655D] break-all">{selectedCustomer.phone} · {selectedCustomer.loyaltyPoints || 0} pts</div></div>
+                <button type="button" className={btn + ' min-h-8 px-2.5 text-xs shrink-0'} onClick={handleClearCustomer}>Walk-in</button>
+              </div> : <div className="space-y-2">
+                <div className="flex justify-between items-center"><span className="text-xs text-[#6E655D]">Walk-in customer</span>{(inlinePhone || inlineName) && <button type="button" onClick={handleClearCustomer} className="text-xs font-bold text-[#8A652F] cursor-pointer">Reset</button>}</div>
+                <div className="grid grid-cols-1 min-[390px]:grid-cols-2 gap-2">
+                  <input type="tel" inputMode="tel" aria-label="Customer mobile number" value={inlinePhone} onChange={e=>handlePhoneInputChange(e.target.value)} placeholder="Mobile number" maxLength={13} className={field + ' min-h-10'}/>
+                  <input type="text" aria-label="Customer name" value={inlineName} onChange={e=>setInlineName(e.target.value)} onKeyDown={e=> {if(e.key==='Enter'){e.preventDefault();handleInlineCustomerSave()}}} placeholder="Name (optional)" className={field + ' min-h-10'}/>
                 </div>
-                <div className="min-w-0">
-                  <h3 className="text-sm sm:text-base font-black text-[#17212B] tracking-tight leading-tight">
-                    Current Bill
-                  </h3>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 block">
-                    Structured Cash Invoice
-                  </span>
-                </div>
-              </div>
-
-              <div className="flex items-center gap-1.5 sm:gap-2">
-                {/* Return & Exchange in Bill Header */}
-                <button
-                  type="button"
-                  onClick={() => onNavigate?.('returns')}
-                  className="flex items-center gap-1 px-2.5 py-1 bg-amber-50 hover:bg-amber-100 border border-amber-300 rounded-xl text-xs font-bold text-amber-800 transition cursor-pointer shadow-2xs"
-                  title="Exchange or return items"
-                >
-                  <RotateCcw className="h-3.5 w-3.5 text-amber-700" />
-                  <span>Exchange</span>
-                </button>
-
-                {/* Hold (F6) Button */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (activeCart.length === 0) return
-                    holdCurrentBill()
-                    toast.info('Bill placed on hold (F6)')
-                  }}
-                  disabled={activeCart.length === 0}
-                  className="flex items-center gap-1.5 px-2.5 sm:px-3 py-1 bg-white border border-[#E7E9ED] rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-50 transition cursor-pointer disabled:opacity-40"
-                >
-                  <PauseCircle className="h-3.5 w-3.5 text-[#12833C]" />
-                  <span>Hold (F6)</span>
-                </button>
-
-                {/* Clear Button */}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (activeCart.length === 0 && !appliedCoupon) return
-                    handleRemoveCoupon()
-                    setDiscountAuthorizedBy(null)
-                    clearCart()
-                    toast.info('Cart cleared')
-                  }}
-                  disabled={activeCart.length === 0 && !appliedCoupon}
-                  className="flex items-center gap-1 px-2.5 sm:px-3 py-1 bg-white border border-rose-200 rounded-xl text-xs font-bold text-rose-600 hover:bg-rose-50 transition cursor-pointer disabled:opacity-40"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Clear</span>
-                </button>
-              </div>
+                {(inlineName.trim() || inlinePhone.replace(/\D/g,'').length >= 7) && <button type="button" className={btn + ' w-full min-h-9'} onClick={handleInlineCustomerSave}><UserPlus className="size-3.5"/>{isNewCustomerPrompt ? 'Add & attach new customer' : 'Attach customer'}</button>}
+              </div>}
+              {claimedGift && <div className="rounded-xl bg-[#FAF6EE] border border-[#E5D3B8] text-[#6E4E21] px-3 py-2 flex gap-2 items-center text-xs font-semibold"><Gift className="size-4 shrink-0"/><span className="flex-1 min-w-0 break-words">{claimedGift.name} · Free gift</span><button type="button" onClick={removeClaimedGift} aria-label="Remove gift" className="size-7 flex justify-center items-center cursor-pointer"><X className="size-3.5"/></button></div>}
             </div>
-
-            {/* Invoice No & Quick Action Info */}
-            <div className="flex items-center justify-between gap-2 pt-0.5">
-              <div className="flex items-center gap-1.5 text-xs">
-                <span className="text-slate-500 font-medium">Invoice No:</span>
-                <CopyableInvoice invoiceNo={currentInvoiceNo} />
-              </div>
-              <div className="flex items-center gap-1 text-[11px] text-slate-400 font-medium">
-                <Calendar className="h-3 w-3" />
-                <span>{currentDateStr || 'Today'}</span>
-              </div>
-            </div>
-
-            {/* Direct Customer Details Entry While Billing */}
-            {selectedCustomer ? (
-              <div className="p-2.5 rounded-2xl bg-gradient-to-r from-emerald-50 via-teal-50 to-emerald-50/50 border border-emerald-200 flex items-center justify-between text-xs animate-in fade-in">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-xl bg-[#12833C] text-white flex items-center justify-center font-black text-xs shrink-0 shadow-xs">
-                    {selectedCustomer.name.slice(0, 1).toUpperCase()}
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-extrabold text-slate-900 truncate text-xs">{selectedCustomer.name}</span>
-                      <span className="text-[10px] font-bold text-emerald-800 bg-emerald-100/90 px-1.5 py-0.5 rounded-md shrink-0">
-                        🪙 {selectedCustomer.loyaltyPoints || 0} pts
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-slate-600 font-mono flex items-center gap-1">
-                      <Phone className="h-3 w-3 text-emerald-700" />
-                      <span>{selectedCustomer.phone}</span>
-                      {selectedCustomer.totalVisits > 0 && (
-                        <span className="text-slate-400 font-sans">• Visit #{selectedCustomer.totalVisits + 1}</span>
-                      )}
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setIsCustomerModalOpen(true)}
-                    title="Switch / Search Customer"
-                    className="p-1.5 text-slate-500 hover:text-emerald-700 hover:bg-white rounded-lg transition cursor-pointer"
-                  >
-                    <Search className="h-3.5 w-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleClearCustomer}
-                    title="Reset to Walk-in"
-                    className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-white rounded-lg transition cursor-pointer"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="p-2.5 rounded-2xl bg-[#F8FAFC] border border-[#E7E9ED] space-y-2">
-                <div className="flex items-center justify-between text-xs">
-                  <div className="flex items-center gap-1.5 font-bold text-slate-700">
-                    <UserPlus className="h-3.5 w-3.5 text-[#12833C]" />
-                    <span>Customer Details</span>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="text-[10px] text-slate-400 font-medium">Walk-in</span>
-                    <button
-                      type="button"
-                      onClick={() => setIsCustomerModalOpen(true)}
-                      className="text-[11px] font-bold text-[#12833C] hover:underline flex items-center gap-0.5 cursor-pointer ml-1"
-                    >
-                      <Search className="h-3 w-3" />
-                      <span>Lookup</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-12 gap-1.5">
-                  {/* Customer Mobile Number */}
-                  <div className="col-span-6 relative">
-                    <Phone className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
-                    <input
-                      type="tel"
-                      value={inlinePhone}
-                      onChange={(e) => handlePhoneInputChange(e.target.value)}
-                      placeholder="Mobile No..."
-                      maxLength={13}
-                      className="w-full pl-8 pr-2 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-mono font-medium outline-none focus:border-[#12833C] focus:ring-1 focus:ring-[#12833C]/20 transition"
-                    />
-                  </div>
-
-                  {/* Customer Name */}
-                  <div className="col-span-6 relative flex gap-1">
-                    <div className="relative flex-1 min-w-0">
-                      <User className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
-                      <input
-                        type="text"
-                        value={inlineName}
-                        onChange={(e) => setInlineName(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault()
-                            handleInlineCustomerSave()
-                          }
-                        }}
-                        placeholder="Shopper Name..."
-                        className="w-full pl-8 pr-2 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-medium outline-none focus:border-[#12833C] focus:ring-1 focus:ring-[#12833C]/20 transition truncate"
-                      />
-                    </div>
-                    {inlinePhone.replace(/\D/g, '').length >= 7 && (
-                      <button
-                        type="button"
-                        onClick={handleInlineCustomerSave}
-                        title="Save & Attach Customer"
-                        className="px-2.5 py-1.5 bg-[#12833C] text-white rounded-xl text-xs font-bold hover:bg-[#0E6830] transition shrink-0 cursor-pointer shadow-xs flex items-center justify-center"
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                </div>
-
-                {/* Subtext notice if phone is entered */}
-                {isNewCustomerPrompt && inlinePhone.length >= 10 && (
-                  <div className="flex items-center justify-between text-[11px] text-amber-800 bg-amber-50 px-2.5 py-1 rounded-lg border border-amber-200 animate-in fade-in">
-                    <span>New shopper detected</span>
-                    <button
-                      type="button"
-                      onClick={handleInlineCustomerSave}
-                      className="font-bold underline text-[#12833C] cursor-pointer"
-                    >
-                      Attach
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Active Claimed Gift Notification Banner */}
-            {claimedGift && (
-              <div className="mt-1.5 p-2 px-2.5 bg-gradient-to-r from-amber-50 to-[#FEF3C7] border border-[#F5DE9B] rounded-xl flex items-center justify-between text-xs animate-in fade-in">
-                <div className="flex items-center gap-2 min-w-0">
-                  <img src={giftBoxImg} alt="Gift" className="w-5 h-5 object-contain shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-black text-[#854D0E] truncate flex items-center gap-1.5">
-                      <span>🎁 Claimed: {claimedGift.name}</span>
-                      <span className="text-[9px] bg-emerald-700 text-white font-black px-1.5 py-0.2 rounded">
-                        -₹{claimedGift.value} OFF
-                      </span>
-                    </div>
-                    <div className="text-[10px] text-amber-800">
-                      Free promotional gift added with 100% Price Minus
-                    </div>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={removeClaimedGift}
-                  className="text-slate-400 hover:text-rose-600 transition p-1 cursor-pointer shrink-0"
-                  title="Remove claimed gift"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            )}
-          </div>
-
-          {/* Cart Items Table Header */}
-          <div className="px-3.5 py-1.5 bg-[#F8FAFC] border-b border-[#E7E9ED] grid grid-cols-12 text-[11px] font-bold text-slate-500 uppercase tracking-wider shrink-0">
-            <div className="col-span-5">Item ({totalItemsCount})</div>
-            <div className="col-span-3 text-center">Qty</div>
-            <div className="col-span-2 text-right">Price</div>
-            <div className="col-span-2 text-right">Total</div>
-          </div>
-
-          {/* Cart Items List: Natural flow on mobile, scrollable on desktop */}
-          <div className="overflow-visible lg:overflow-y-auto lg:flex-1 p-3 space-y-2">
-            {activeCart.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center text-center p-6 text-slate-400">
-                <Barcode className="h-12 w-12 text-slate-300 mb-2 stroke-1" />
-                <p className="text-xs font-semibold text-slate-600">No items in bill</p>
-                <p className="text-[11px] text-slate-400 max-w-[200px] mt-0.5">
-                  Scan barcode with USB scanner or tap products to add
-                </p>
-              </div>
-            ) : (
-              activeCart.map((item) => {
-                const isJustScanned = lastScannedCartKey === item.cartKey
-                const isGiftItem = item.product.id.startsWith('gift-')
-
-                return (
-                  <div
-                    key={item.cartKey}
-                    className={`p-2.5 rounded-2xl border transition-all duration-200 grid grid-cols-12 items-center gap-1.5 shadow-2xs ${
-                      isGiftItem
-                        ? 'bg-amber-50/70 border-amber-300 ring-1 ring-amber-200'
-                        : isJustScanned
-                        ? 'bg-emerald-50/80 border-[#12833C] ring-2 ring-[#12833C]/20'
-                        : 'bg-white border-[#E7E9ED]'
-                    }`}
-                  >
-                    {/* Item Thumbnail & Description (col-span-5) */}
-                    <div className="col-span-5 flex items-center gap-2 min-w-0">
-                      <div className="w-9 h-9 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-center shrink-0 p-1">
-                        {isGiftItem ? (
-                          <img src={giftBoxImg} alt="Gift" className="h-6 w-6 object-contain" />
-                        ) : (
-                          <ProductGarmentVisual product={item.product} className="h-7 w-7" />
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-[#17212B] truncate leading-tight flex items-center gap-1">
-                          <span>{item.product.name}</span>
-                          {isGiftItem && (
-                            <span className="text-[9px] bg-emerald-700 text-white font-extrabold px-1 rounded shrink-0">
-                              FREE
-                            </span>
-                          )}
+            <div className="p-3 sm:p-3.5">
+              <div className="flex items-center justify-between mb-2.5"><h3 className="font-bold text-xs uppercase tracking-wider text-[#6E655D]">Line Items</h3><span className="text-[11px] font-bold text-[#6E655D] num-tabular">{totalQuantityCount} units</span></div>
+              {activeCart.length === 0 ? <div className="text-center py-8 px-3 rounded-xl border border-dashed border-[#DED5C8] bg-[#FAF7F2]/40 text-[#6E655D]"><ShoppingCart className="size-8 mx-auto mb-2.5 text-[#C89B62]"/><p className="font-bold text-sm text-[#1A1411]">Your bill is empty</p><p className="mt-1 text-xs">Scan a barcode or select a garment from catalog.</p><button type="button" className={btn + ' mt-3 lg:hidden'} onClick={()=>setMobileTab('catalog')}>Browse products</button></div> :
+                <div className="space-y-2">
+                  {activeCart.map(item => {
+                    const gift = item.product.id.startsWith('gift-')
+                    return <article key={item.cartKey} className={'rounded-xl border p-2.5 min-w-0 transition ' + (lastScannedCartKey === item.cartKey ? 'border-[#C89B62] bg-[#FAF6EE]' : 'border-[#EAE2D6] bg-white')}>
+                      <div className="flex gap-2.5 items-start">
+                        <div className="size-10 rounded-lg bg-[#FAF7F2] border border-[#F0E9DF] shrink-0 flex items-center justify-center">{gift ? <img src={giftBoxImg} alt="Gift" className="size-8 object-contain"/> : <ProductGarmentVisual product={item.product} className="size-8"/>}</div>
+                        <div className="flex-1 min-w-0">
+                          <div className="font-bold text-xs sm:text-[13px] text-[#1A1411] break-words leading-snug">{item.product.name}{item.selectedVariant ? ' · ' + item.selectedVariant.size : ''}</div>
+                          <div className="flex items-center gap-2 mt-0.5 text-[11px] text-[#6E655D]">
+                            <span className="font-mono truncate">{item.barcodeSnapshot}</span>
+                            <span>·</span>
+                            <span className="tabular-nums font-medium">{money(item.unitPrice)} each{gift ? ' · Gift' : ''}</span>
+                          </div>
                         </div>
-                        <div className="text-[10px] text-slate-500 font-mono truncate mt-0.5 flex items-center gap-1">
-                          {isGiftItem ? (
-                            <span className="text-emerald-700 font-semibold font-sans">
-                              Price Minus Claimed • Free with Bill
-                            </span>
-                          ) : (
-                            <>
-                              <span className="font-black text-slate-900 bg-slate-100 px-1.5 py-0.2 rounded border border-slate-300 tracking-wide">
-                                {item.barcodeSnapshot}
-                              </span>
-                              {item.selectedVariant && <span className="font-bold text-slate-600">• {item.selectedVariant.size}</span>}
-                            </>
-                          )}
-                        </div>
+                        <button type="button" aria-label={'Remove ' + item.product.name} onClick={() => gift ? removeClaimedGift() : removeFromCart(item.cartKey)} className="size-8 shrink-0 flex items-center justify-center rounded-lg text-[#8C8177] hover:text-rose-700 hover:bg-rose-50 cursor-pointer"><Trash2 className="size-3.5"/></button>
                       </div>
-                    </div>
-
-                    {/* Qty Stepper Controls (col-span-3) */}
-                    <div className="col-span-3 flex items-center justify-center">
-                      {isGiftItem ? (
-                        <span className="text-xs font-black font-mono text-amber-900 bg-amber-100/80 px-2 py-0.5 rounded-lg border border-amber-200">
-                          1 (Gift)
-                        </span>
-                      ) : (
-                        <div className="flex items-center gap-1 bg-slate-100 p-0.5 rounded-xl">
-                          <button
-                            type="button"
-                            onClick={() => updateCartItemQty(item.cartKey, item.qty - 1)}
-                            className="w-5 h-5 rounded-lg bg-white text-slate-700 flex items-center justify-center shadow-2xs hover:bg-slate-50 cursor-pointer transition active:scale-90"
-                          >
-                            <Minus className="h-3 w-3" />
-                          </button>
-                          <span className="w-5 text-center text-xs font-black font-mono">
-                            {item.qty}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => updateCartItemQty(item.cartKey, item.qty + 1)}
-                            className="w-5 h-5 rounded-lg bg-white text-slate-700 flex items-center justify-center shadow-2xs hover:bg-slate-50 cursor-pointer transition active:scale-90"
-                          >
-                            <Plus className="h-3 w-3" />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Unit Price (col-span-2) */}
-                    <div className="col-span-2 text-right text-xs font-semibold text-slate-700 num-tabular">
-                      {isGiftItem ? (
-                        <span className="line-through text-slate-400">₹{item.unitPrice}</span>
-                      ) : (
-                        `₹${item.unitPrice}`
-                      )}
-                    </div>
-
-                    {/* Line Total & Delete Button (col-span-2) */}
-                    <div className="col-span-2 flex items-center justify-end gap-1 text-right">
-                      <div className="flex flex-col items-end">
-                        <span className="text-xs font-black text-[#17212B] num-tabular">
-                          {isGiftItem ? (
-                            <span className="text-emerald-700 font-black">₹0.00</span>
-                          ) : (
-                            `₹${item.totalPrice.toFixed(0)}`
-                          )}
-                        </span>
-                        {isGiftItem && (
-                          <span className="text-[9px] text-emerald-700 font-extrabold">
-                            -₹{item.discountAmount}
-                          </span>
-                        )}
+                      <div className="mt-2 pt-2 border-t border-[#F5F0E8] flex justify-between items-center gap-2">
+                        {gift ? <span className="text-xs text-[#8A652F] font-bold">1 · Free gift</span> : <div className="inline-flex items-center rounded-lg border border-[#DED5C8] bg-[#FAF7F2]">
+                          <button type="button" aria-label="Decrease quantity" onClick={() => updateCartItemQty(item.cartKey,item.qty-1)} className="size-8 sm:size-9 flex items-center justify-center hover:bg-white rounded-l-lg cursor-pointer"><Minus className="size-3.5"/></button>
+                          <span className="min-w-8 px-1 text-center text-xs font-extrabold tabular-nums text-[#1A1411]">{item.qty}</span>
+                          <button type="button" aria-label="Increase quantity" onClick={() => updateCartItemQty(item.cartKey,item.qty+1)} className="size-8 sm:size-9 flex items-center justify-center hover:bg-white rounded-r-lg cursor-pointer"><Plus className="size-3.5"/></button>
+                        </div>}
+                        <div className="text-right min-w-0"><div className="text-sm sm:text-[15px] font-extrabold text-[#1A1411] tabular-nums break-words">{money(gift ? 0 : item.totalPrice)}</div>{item.discountAmount > 0 && <div className="text-[11px] font-semibold text-[#8A652F]">Saved {money(item.discountAmount * item.qty)}</div>}</div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (isGiftItem) {
-                            removeClaimedGift()
-                          } else {
-                            removeFromCart(item.cartKey)
-                          }
-                        }}
-                        className="text-slate-300 hover:text-rose-600 transition p-0.5 cursor-pointer"
-                        title="Remove item"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                )
-              })
-            )}
-          </div>
-
-          {/* Bottom Billing Controls & Financial Summary */}
-          <div className="p-3.5 bg-white border-t border-[#E7E9ED] space-y-3 shrink-0 pb-28 lg:pb-3.5">
-            <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 sm:gap-3 items-stretch">
-              {/* 4 Action Buttons: Horizontal on mobile, vertical stack on desktop */}
-              <div className="col-span-1 sm:col-span-4 grid grid-cols-4 sm:flex sm:flex-col justify-between gap-1 sm:gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCustomDiscountInput(billDiscountPercent)
-                    setOwnerSecretInput('')
-                    setOwnerAuthError('')
-                    setIsDiscountModalOpen(true)
-                  }}
-                  className="flex items-center justify-center sm:justify-start gap-1 sm:gap-1.5 p-1.5 sm:px-2.5 sm:py-1.5 bg-[#F8FAFC] hover:bg-slate-100 border border-[#E7E9ED] rounded-xl text-[10px] sm:text-[11px] font-bold text-slate-700 transition cursor-pointer"
-                >
-                  <Percent className="h-3 sm:h-3.5 w-3 sm:w-3.5 text-[#8A652F]" />
-                  <span className="truncate">Discount %</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setIsApplyCouponOpen(true)}
-                  disabled={activeCart.length === 0}
-                  className="flex items-center justify-center sm:justify-start gap-1 sm:gap-1.5 p-1.5 sm:px-2.5 sm:py-1.5 bg-[#161210] hover:bg-[#231D19] text-[#E8C99B] border border-[#C89B62]/50 rounded-xl text-[10px] sm:text-[11px] font-bold transition cursor-pointer disabled:opacity-40"
-                  title="Apply Influencer or Exclusive Coupon"
-                >
-                  <Ticket className="h-3 sm:h-3.5 w-3 sm:w-3.5 text-[#E8C99B] shrink-0" />
-                  <span className="truncate">Apply Coupon</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setIsGiftModalOpen(true)}
-                  className="flex items-center justify-center sm:justify-start gap-1 sm:gap-1.5 p-1.5 sm:px-2.5 sm:py-1.5 bg-[#F8FAFC] hover:bg-slate-100 border border-[#E7E9ED] rounded-xl text-[10px] sm:text-[11px] font-bold text-slate-700 transition cursor-pointer relative"
-                  title="Select & claim free promotional gifts"
-                >
-                  <Gift className="h-3 sm:h-3.5 w-3 sm:w-3.5 text-[#C9A45A]" />
-                  <span className="truncate">Gift</span>
-                  {claimedGift && (
-                    <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse shrink-0" />
-                  )}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setIsNotesModalOpen(true)}
-                  className="flex items-center justify-center sm:justify-start gap-1 sm:gap-1.5 p-1.5 sm:px-2.5 sm:py-1.5 bg-[#F8FAFC] hover:bg-slate-100 border border-[#E7E9ED] rounded-xl text-[10px] sm:text-[11px] font-bold text-slate-700 transition cursor-pointer"
-                >
-                  <StickyNote className="h-3 sm:h-3.5 w-3 sm:w-3.5 text-slate-500" />
-                  <span className="truncate">Notes</span>
-                </button>
+                    </article>
+                  })}
+                </div>}
+            </div>
+            <div className="p-3 sm:p-3.5 border-t border-[#EAE2D6] space-y-2.5 bg-[#FAF7F2]/40">
+              <div className="grid grid-cols-2 gap-2">
+                <button type="button" className={btn + (billDiscountPercent ? ' border-[#C89B62] bg-[#FAF6EE] text-[#6E4E21]' : '')} onClick={()=>{setCustomDiscountInput(billDiscountPercent);setOwnerSecretInput('');setOwnerAuthError('');setIsDiscountModalOpen(true)}} disabled={!activeCart.length}><Percent className="size-3.5 text-[#8A652F]"/>{billDiscountPercent ? 'Discount '+billDiscountPercent+'%' : 'Discount'}</button>
+                <button type="button" className={btn + (appliedCoupon ? ' border-[#C89B62] bg-[#FAF6EE] text-[#6E4E21]' : '')} onClick={()=>setIsApplyCouponOpen(true)} disabled={!activeCart.length}><Ticket className="size-3.5 text-[#8A652F]"/>{appliedCoupon ? 'Change Coupon' : 'Apply Coupon'}</button>
+                <button type="button" className={btn} onClick={()=>setIsGiftModalOpen(true)}><Gift className="size-3.5 text-[#8A652F]"/>Gift Offers</button>
+                <button type="button" className={btn + (billNotes ? ' border-[#C89B62] bg-[#FAF6EE] text-[#6E4E21]' : '')} onClick={()=>setIsNotesModalOpen(true)}><StickyNote className="size-3.5 text-[#8A652F]"/>{billNotes ? 'Edit Notes' : 'Notes'}</button>
               </div>
-
-              {/* Financial Breakdown Table: full-width on mobile, col-span-8 on desktop */}
-              <div className="col-span-1 sm:col-span-8 space-y-1.5 text-xs text-slate-600">
-                <div className="flex justify-between items-center">
-                  <span className="text-slate-500 font-medium">Subtotal</span>
-                  <span className="font-mono font-bold text-slate-800">
-                    ₹{subtotal.toLocaleString('en-IN', { minimumFractionDigits: 0 })}
-                  </span>
-                </div>
-
-                <div className="flex justify-between items-center text-slate-800">
-                  <span className="font-medium">
-                    Discount {billDiscountPercent > 0 ? `(${billDiscountPercent}%)` : ''}
-                  </span>
-                  <span className="font-mono font-bold text-[#8A652F]">
-                    - ₹{totalSavings.toFixed(2)}
-                  </span>
-                </div>
-
-                {appliedCoupon && (
-                  <div className="p-2 rounded-xl bg-[#FAF6EE] border border-[#C89B62]/60 text-[11px] space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-[#161210] truncate">
-                        {appliedCoupon.couponName} ({appliedCoupon.couponCode})
-                      </span>
-                      <button
-                        type="button"
-                        onClick={handleRemoveCoupon}
-                        className="text-rose-600 hover:underline font-bold shrink-0 cursor-pointer"
-                      >
-                        Remove
-                      </button>
-                    </div>
-                    <div className="flex items-center justify-between text-[#5C411C] font-bold">
-                      <span>
-                        {appliedCoupon.discountPercent}% OFF
-                        {appliedCoupon.influencerName ? ` • ${appliedCoupon.influencerName}` : ''}
-                      </span>
-                      <span className="font-mono">- ₹{couponDiscountAmount.toFixed(2)}</span>
-                    </div>
-                    {couponValidationError && (
-                      <div className="flex items-center gap-1 text-rose-700 font-bold pt-0.5">
-                        <AlertTriangle className="h-3 w-3 shrink-0" />
-                        <span>{couponValidationError}</span>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                <div className="flex justify-between items-center text-slate-500">
-                  <span>GST (12%)</span>
-                  <span className="font-mono">
-                    ₹{taxTotal.toFixed(2)}
-                  </span>
-                </div>
-
-                {/* Grand Total Warm Buff/Gold Highlight Box */}
-                <div className="mt-2 p-2.5 rounded-xl bg-[#FDF3D8] border border-[#F5DE9B] flex items-center justify-between text-[#17212B]">
-                  <span className="text-sm font-black tracking-tight">Grand Total</span>
-                  <span className="text-xl font-black font-mono tracking-tight text-[#17212B]">
-                    ₹{grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                  </span>
-                </div>
+              {appliedCoupon && <div className="rounded-xl bg-[#FAF6EE] border border-[#DFC9AA] p-2.5 text-xs space-y-1">
+                <div className="flex items-center justify-between gap-2"><span className="font-mono font-extrabold text-[#1A1411] break-all">{appliedCoupon.couponCode}</span><button type="button" onClick={handleRemoveCoupon} className="text-rose-700 font-bold hover:underline shrink-0 cursor-pointer">Remove</button></div>
+                <div className="text-[#6E655D] break-words">{appliedCoupon.couponName} · {appliedCoupon.discountPercent}% off</div>
+                {couponValidating ? <p className="text-[11px] text-[#6E655D]">Checking eligibility…</p> : couponValidationError ? <p role="alert" className="text-rose-700 font-semibold">{couponValidationError}</p> : <p className="font-extrabold text-[#8A652F]">−{money(couponDiscountAmount)}</p>}
+              </div>}
+              <div className="space-y-1.5 text-xs sm:text-[13px] text-[#6E655D]">
+                <div className="flex justify-between gap-2"><span>Subtotal</span><span className="font-semibold tabular-nums text-[#1A1411]">{money(subtotal)}</span></div>
+                {itemDiscountTotal > 0 && <div className="flex justify-between gap-2"><span>Item discounts</span><span className="font-semibold text-[#8A652F]">−{money(itemDiscountTotal)}</span></div>}
+                {billDiscountAmount > 0 && <div className="flex justify-between gap-2"><span>Manual discount ({billDiscountPercent}%)</span><span className="font-semibold text-[#8A652F]">−{money(billDiscountAmount)}</span></div>}
+                {voucherDiscountAmount > 0 && <div className="flex justify-between gap-2"><span>Voucher</span><span className="font-semibold text-[#8A652F]">−{money(voucherDiscountAmount)}</span></div>}
+                {couponDiscountAmount > 0 && <div className="flex justify-between gap-2"><span>Coupon discount</span><span className="font-semibold text-[#8A652F]">−{money(couponDiscountAmount)}</span></div>}
+                <div className="flex justify-between gap-2"><span>GST</span><span className="font-semibold tabular-nums text-[#1A1411]">{money(taxTotal)}</span></div>
+                {settings.roundingEnabled && Math.abs(grandTotal-calculatedTotal)>=0.005 && <div className="flex justify-between gap-2"><span>Rounding</span><span className="tabular-nums">{money(grandTotal-calculatedTotal)}</span></div>}
               </div>
             </div>
-
-            {/* Big Proceed to Payment (F9) Button */}
-            <button
-              type="button"
-              onClick={() => setIsPaymentModalOpen(true)}
-              disabled={activeCart.length === 0}
-              className="w-full py-3 px-4 bg-emerald-gradient hover:brightness-105 active:scale-[0.99] text-white rounded-xl text-sm font-black flex items-center justify-center gap-2 shadow-md shadow-slate-900/20 transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <CreditCard className="h-4 w-4 text-white" />
-              <span>Proceed to Payment (F9)</span>
-              <ArrowRight className="h-4 w-4" />
-            </button>
           </div>
-        </div>
+          <footer className="shrink-0 border-t border-[#EAE2D6] bg-white p-3.5 sm:p-4 space-y-3">
+            <div className="flex justify-between items-end gap-2"><div><p className="text-xs font-bold uppercase tracking-wider text-[#6E655D]">Total Payable</p>{totalSavings>0 && <p className="text-xs text-[#8A652F] font-bold mt-0.5">Total savings {money(totalSavings)}</p>}</div><p className="text-2xl sm:text-[28px] font-extrabold text-[#1A1411] tabular-nums break-all leading-none">{money(grandTotal)}</p></div>
+            <button type="button" onClick={openPayment} disabled={!activeCart.length || !!couponValidationError || couponValidating || isProcessingPayment} className={primary + ' w-full min-h-12 text-sm sm:text-[15px] justify-between shadow-sm'}><span className="flex items-center gap-2"><CreditCard className="size-4.5"/>Proceed to Payment</span><ArrowRight className="size-4.5"/></button>
+          </footer>
+        </section>
       </div>
 
-      {/* Mobile Floating Cart Summary Pill (< lg:) */}
-      {mobileTab === 'catalog' && activeCart.length > 0 && (
-        <div className="lg:hidden fixed bottom-20 inset-x-4 z-30 animate-in slide-in-from-bottom-2 duration-150">
-          <button
-            type="button"
-            onClick={() => setMobileTab('cart')}
-            className="w-full py-2.5 px-4 rounded-2xl bg-[#0D1117] text-white flex items-center justify-between shadow-xl border border-[#C9A45A]/40 active:scale-98 transition cursor-pointer"
-          >
-            <div className="flex items-center gap-2.5">
-              <span className="w-6 h-6 rounded-lg bg-[#C9A45A] text-slate-900 font-extrabold text-xs flex items-center justify-center">
-                {totalItemsCount}
-              </span>
-              <span className="text-xs font-bold text-slate-200">Current Bill</span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-black font-mono text-[#E5BB59]">₹{grandTotal}</span>
-              <ArrowRight className="h-4 w-4 text-[#E5BB59]" />
-            </div>
-          </button>
-        </div>
-      )}
+      {mobileTab === 'catalog' && activeCart.length > 0 && <div className="lg:hidden fixed bottom-[88px] md:bottom-4 inset-x-3 sm:inset-x-6 z-30"><button type="button" onClick={()=>setMobileTab('cart')} className="w-full min-h-14 bg-[#161210] text-[#E8C99B] border border-[#C89B62]/40 rounded-2xl px-4 py-3 flex justify-between items-center gap-3 shadow-xl cursor-pointer"><span className="flex items-center gap-2 text-sm font-bold"><ShoppingCart className="size-5"/>{totalQuantityCount} units · View Bill</span><span className="flex items-center gap-2 font-extrabold text-white tabular-nums">{money(grandTotal)}<ArrowRight className="size-4 text-[#E8C99B]"/></span></button></div>}
 
-      {/* ========================================================
-          MODALS: SIZE SELECTOR, PAYMENT, HELD BILLS, CUSTOMER
-         ======================================================== */}
+      {cameraOpen && <div className="fixed inset-0 z-[80] bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center">
+        <section role="dialog" aria-modal="true" aria-label="Camera barcode scanner" className="bg-white rounded-t-2xl sm:rounded-2xl w-full max-w-md max-h-[92dvh] overflow-y-auto">
+          <header className="bg-[#24201d] text-white px-4 py-3 flex items-center justify-between"><h2 className="font-semibold">Scan product barcode</h2><button type="button" aria-label="Close camera" onClick={()=>setCameraOpen(false)} className="size-11 flex items-center justify-center"><X className="size-5"/></button></header>
+          <div className="p-4 space-y-3">
+            <video ref={cameraVideoRef} muted playsInline className={'w-full aspect-[4/3] object-cover rounded-xl bg-[#24201d] '+(cameraError?'hidden':'')}/>
+            {cameraError ? <p role="alert" className="text-sm p-3 bg-amber-50 rounded-xl text-amber-900">{cameraError}</p> : <p className="text-sm text-stone-600">Hold the barcode in view until it is detected.</p>}
+            <button type="button" className={btn+' w-full'} onClick={()=>{setCameraOpen(false);setMobileTab('catalog');requestAnimationFrame(()=>barcodeInputRef.current?.focus())}}>Enter barcode manually</button>
+          </div>
+        </section>
+      </div>}
 
+      {isHeldBillsModalOpen && <div className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center" role="presentation">
+        <section role="dialog" aria-modal="true" aria-label="Held bills" className="bg-white w-full max-w-lg max-h-[92dvh] overflow-y-auto rounded-t-2xl sm:rounded-2xl">
+          <header className="sticky top-0 bg-[#24201d] text-white px-4 py-3 flex justify-between items-center"><h2 className="text-lg font-semibold">Held bills</h2><button type="button" className="size-11 flex justify-center items-center" onClick={()=>setIsHeldBillsModalOpen(false)} aria-label="Close held bills"><X className="size-5"/></button></header>
+          <div className="p-4 space-y-3">{!heldBills.length && <p className="text-center py-8 text-stone-500">No bills on hold.</p>}
+            {heldBills.map(bill=><article key={bill.id} className="rounded-xl border border-[#e7e1d9] p-4"><h3 className="font-semibold break-words">{bill.name}</h3><p className="text-sm text-stone-500 mt-1">{bill.time} · {bill.cart.reduce((n,i)=>n+i.qty,0)} units</p><div className="grid grid-cols-2 gap-2 mt-3"><button type="button" className={primary} disabled={activeCart.length>0} onClick={()=>{if(activeCart.length)return;resetBillUI();resumeHeldBill(bill.id);setIsHeldBillsModalOpen(false);setMobileTab('cart')}}><PlayCircle className="size-4"/>Resume</button><button type="button" className={btn} onClick={()=>{if(window.confirm('Delete this held bill?'))deleteHeldBill(bill.id)}}><Trash2 className="size-4"/>Delete</button></div>{activeCart.length>0&&<p className="text-xs mt-2 text-stone-500">Hold or complete your current bill before resuming.</p>}</article>)}
+          </div>
+        </section>
+      </div>}
       {/* 1. SITUATION B: FAST SIZE PICKER POPUP */}
       {sizeSelectProduct && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in">
-          <div className="bg-white rounded-3xl shadow-2xl border border-slate-300 w-full max-w-md overflow-hidden flex flex-col animate-in zoom-in-95 duration-150">
-            <div className="p-4 bg-[#0D1117] text-white flex items-center justify-between border-b border-emerald-950">
+        <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-sm p-0 sm:p-4">
+          <div role="dialog" aria-modal="true" aria-label="Billing details" className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl border border-stone-200 w-full max-w-md max-h-[92dvh] overflow-y-auto overscroll-contain flex flex-col">
+            <div className="sticky top-0 z-10 p-4 bg-[#161210] text-white flex items-center justify-between gap-2 shrink-0 border-b border-[#2C231D]">
               <div>
-                <span className="text-[10px] font-bold text-[#C9A45A] uppercase tracking-wider block">
-                  Same Barcode Across Sizes
+                <span className="text-[11px] font-bold text-[#E8C99B] uppercase tracking-widest block">
+                  Shared Barcode · Size Variant
                 </span>
-                <h3 className="text-base font-black text-white">
+                <h3 className="text-base font-extrabold text-white mt-0.5">
                   Select Size for {sizeSelectProduct.name}
                 </h3>
               </div>
               <button
                 onClick={() => setSizeSelectProduct(null)}
-                className="text-slate-400 hover:text-white p-1 cursor-pointer"
+                className="text-white hover:bg-white/10 min-h-11 min-w-11 flex items-center justify-center rounded-lg cursor-pointer shrink-0"
               >
                 <X className="h-5 w-5" />
               </button>
@@ -1723,13 +1010,13 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
                 <span className="font-mono text-slate-700">
                   Barcode: <strong>{sizeSelectProduct.barcode}</strong>
                 </span>
-                <span className="font-bold text-[#12833C] num-tabular">
+                <span className="font-bold text-[#805c33] num-tabular">
                   Price: ₹{sizeSelectProduct.sellingPrice}
                 </span>
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-700 block">
+                <label className="text-sm font-semibold text-slate-700 block">
                   Choose Available Size to Deduct Stock:
                 </label>
                 <div className="grid grid-cols-3 gap-2.5">
@@ -1743,14 +1030,14 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
                         onClick={() => handleSelectSize(variant)}
                         className={`p-3 rounded-2xl border text-center transition cursor-pointer flex flex-col items-center justify-center active:scale-95 ${
                           isAvailable
-                            ? 'bg-white hover:bg-emerald-50 border-slate-200 hover:border-[#12833C] shadow-2xs'
+                            ? 'bg-white hover:bg-[#f7f2e9] border-slate-200 hover:border-[#a57a48] shadow-2xs'
                             : 'bg-slate-100 border-slate-200 opacity-40 cursor-not-allowed'
                         }`}
                       >
-                        <span className="text-base font-black text-slate-900">{variant.size}</span>
+                        <span className="text-base font-bold text-slate-900">{variant.size}</span>
                         <span
-                          className={`text-[10px] font-bold mt-1 ${
-                            isAvailable ? 'text-emerald-700' : 'text-rose-600'
+                          className={`text-sm font-semibold mt-1 ${
+                            isAvailable ? 'text-[#805c33]' : 'text-rose-600'
                           }`}
                         >
                           {isAvailable ? `${variant.currentStock} in stock` : 'Out of stock'}
@@ -1775,273 +1062,77 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
         </div>
       )}
 
-      {/* 2. PAYMENT MODAL WITH WHATSAPP RECEIPT */}
       {isPaymentModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in">
-          <div className="bg-white rounded-3xl shadow-2xl border border-slate-300 w-full max-w-lg overflow-hidden flex flex-col animate-in zoom-in-95 duration-150">
-            <div className="p-4 bg-[#11161D] text-white flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-bold">Complete Payment</h3>
-                <p className="text-[11px] text-slate-400">
-                  Select payment mode & confirm billing
-                </p>
+        <div className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <section role="dialog" aria-modal="true" aria-label="Complete payment" className="w-full max-w-lg max-h-[94dvh] overflow-hidden flex flex-col bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl">
+            <header className="shrink-0 bg-[#24201d] text-white px-4 py-3 flex gap-3 items-center justify-between">
+              <div><h2 className="text-lg font-semibold">Complete payment</h2><p className="text-xs text-[#e4c9a5] mt-1">{currentInvoiceNo}</p></div>
+              <button type="button" disabled={isProcessingPayment} onClick={()=>setIsPaymentModalOpen(false)} aria-label="Close payment" className="size-11 flex items-center justify-center rounded-xl hover:bg-white/10"><X className="size-5"/></button>
+            </header>
+            <div className="min-h-0 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4">
+              <fieldset disabled={isProcessingPayment} className="min-w-0 space-y-4">
+              <div className="rounded-2xl bg-[#f4ede4] p-4">
+                <p className="text-sm text-[#79552c]">Amount payable</p><p className="text-3xl font-bold text-[#24201d] tabular-nums mt-1 break-words">{money(grandTotal)}</p>
+                <p className="text-sm text-stone-600 mt-2 break-words">{selectedCustomer?.name || inlineName || 'Walk-in customer'} · {totalQuantityCount} units</p>
               </div>
-              <button
-                onClick={() => setIsPaymentModalOpen(false)}
-                className="text-slate-400 hover:text-white p-1 cursor-pointer"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <details className="rounded-xl border border-[#e7e1d9] p-3">
+                <summary className="font-semibold text-sm cursor-pointer py-2">Customer details</summary>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2">
+                  <label className="text-sm font-medium">Mobile<input type="tel" inputMode="tel" maxLength={13} value={selectedCustomer?.phone || inlinePhone} onChange={e=>handlePhoneInputChange(e.target.value)} placeholder="Mobile number" className={field+' mt-1'} /></label>
+                  <label className="text-sm font-medium">Name<input type="text" value={selectedCustomer?.name || inlineName} onChange={e=>{if(selectedCustomer){setInlinePhone(selectedCustomer.phone);setSelectedCustomer(null)};setInlineName(e.target.value)}} placeholder="Customer name" className={field+' mt-1'} /></label>
+                  <button type="button" onClick={handleClearCustomer} className={btn}>Use walk-in</button>
+                  {(inlineName.trim() || inlinePhone.replace(/\D/g,'').length>=7 || selectedCustomer) && <button type="button" onClick={handleInlineCustomerSave} className={btn}>Attach customer</button>}
+                </div>
+              </details>
+              {grandTotal === 0 ? <div className="rounded-xl bg-[#f8efe3] p-4 text-sm font-medium text-[#79552c]">No payment is required. Finalize the zero-value invoice below.</div> : <>
+                <div><h3 className="text-sm font-semibold mb-2">Payment method</h3><div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {([{ mode:'Cash', icon:Banknote },{ mode:'UPI',icon:Smartphone },{ mode:'Card',icon:CreditCard },{ mode:'Split',icon:Layers }] as const).map(({mode,icon:Icon})=><button key={mode} type="button" disabled={isProcessingPayment} aria-pressed={paymentMethod===mode} onClick={()=>{setPaymentMethod(mode);setUpiConfirmedByCashier(false)}} className={'min-h-[64px] rounded-xl border font-semibold text-sm flex flex-col items-center justify-center gap-1.5 '+(paymentMethod===mode?'bg-[#24201d] text-white border-[#24201d]':'bg-white border-[#ded8cf] text-stone-700')}><Icon className="size-5"/>{mode}</button>)}
+                </div></div>
+                {paymentMethod === 'Cash' && <div className="rounded-xl border border-[#e7e1d9] p-3 space-y-3">
+                  <label className="block text-sm font-medium">Cash received (₹)<input type="number" min={0} step="0.01" inputMode="decimal" value={amountTendered} onChange={e=>setAmountTendered(Number(e.target.value))} className={field+' mt-1 font-semibold tabular-nums'} /></label>
+                  <div className="flex flex-wrap gap-2"><button type="button" className={btn} onClick={()=>setAmountTendered(grandTotal)}>Exact amount</button>{[100,200,500,1000,2000].filter(n=>n>=grandTotal).slice(0,3).map(n=><button type="button" key={n} className={btn} onClick={()=>setAmountTendered(n)}>₹{n}</button>)}</div>
+                  <div className="flex justify-between text-sm font-semibold"><span>{amountTendered<grandTotal?'Amount short':'Change to return'}</span><span className={amountTendered<grandTotal?'text-rose-700':'text-[#805c33]'}>{money(Math.abs(amountTendered-grandTotal))}</span></div>
+                </div>}
+                {paymentMethod==='Split'&& <div className="rounded-xl border border-[#e7e1d9] p-3 space-y-3">
+                  <h3 className="font-semibold text-sm">Split the bill amount</h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">{(['cash','upi','card'] as const).map(key=><label key={key} className="text-sm font-medium capitalize min-w-0">{key}<input type="number" min={0} step="0.01" inputMode="decimal" value={splitDetails[key]} onChange={e=>setSplitDetails(prev=>({...prev,[key]:Math.max(0,Number(e.target.value))}))} className={field+' mt-1 tabular-nums'}/></label>)}</div>
+                  <div className="flex justify-between gap-2 font-medium text-sm"><span>Remaining</span><span>{money(grandTotal-splitDetails.cash-splitDetails.upi-splitDetails.card)}</span></div>
+                </div>}
+                {paymentMethod==='Card' && <p className="text-sm text-stone-600 rounded-xl bg-stone-50 p-3">Complete the card payment on your terminal before confirming this invoice.</p>}
+                {(paymentMethod==='UPI'||(paymentMethod==='Split'&&splitDetails.upi>0)) && <div className="rounded-2xl bg-[#faf5ec] border border-[#dfc9aa] p-4 space-y-3">
+                  {settings.upiId ? <>
+                    <div className="text-center"><p className="font-semibold text-sm">{settings.merchantUpiName||'ALAN'}</p><p className="text-xl font-bold mt-1">{money(paymentMethod==='Split'?splitDetails.upi:grandTotal)}</p><p className="text-xs mt-1 font-mono text-stone-600 break-all">{settings.upiId}</p></div>
+                    {upiQrDataUrl ? <img src={upiQrDataUrl} alt="Scan to pay exact amount" className="mx-auto w-44 max-w-full h-auto rounded-xl bg-white p-2"/> : <p className="text-sm text-center text-stone-600">Generating payment QR…</p>}
+                    <label className="flex items-start gap-3 rounded-xl bg-white border border-[#e7e1d9] p-3 text-sm cursor-pointer"><input type="checkbox" checked={upiConfirmedByCashier} disabled={!upiQrDataUrl||isProcessingPayment} onChange={e=>setUpiConfirmedByCashier(e.target.checked)} className="size-5 shrink-0 mt-0.5 accent-[#805c33]"/><span>I verified receipt of the exact amount in the merchant UPI app or soundbox.</span></label>
+                  </> : <div className="space-y-2"><p className="text-sm font-semibold">Merchant UPI ID is not configured.</p>{currentUser?.role==='Admin' ? <div className="flex gap-2"><input value={inlineUpiId} onChange={e=>setInlineUpiId(e.target.value)} placeholder="Merchant UPI ID" aria-label="Merchant UPI ID" className={field+' flex-1'}/><button type="button" className={btn} onClick={()=>{const id=inlineUpiId.trim();if(!/^[^\s@]+@[^\s@]+$/.test(id)){toast.error('Enter a valid UPI ID');return}updateSettings({upiId:id});toast.success('Merchant UPI ID saved')}}>Save</button></div> : <p className="text-sm text-stone-600">Ask the owner to configure UPI in Settings.</p>}</div>}
+                </div>}
+              </>}
+              {(couponValidationError || couponValidating) && <p role="status" className="text-sm text-rose-800 bg-rose-50 rounded-xl p-3">{couponValidationError || 'Checking coupon eligibility…'}</p>}
+              </fieldset>
             </div>
-
-            <div className="p-5 space-y-4">
-              {/* Grand Total Display */}
-              <div className="p-3 rounded-2xl bg-[#FDF3D8] border border-[#F5DE9B] flex items-center justify-between text-[#17212B]">
-                <div>
-                  <span className="text-xs text-slate-600 font-medium">Payable Grand Total:</span>
-                  <div className="text-2xl font-black font-mono">
-                    ₹{grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                  </div>
-                </div>
-                <div className="text-right">
-                  <span className="text-xs text-slate-500">Customer:</span>
-                  <div className="text-xs font-bold text-slate-800">
-                    {selectedCustomer ? selectedCustomer.name : inlineName || 'Walk-in Shopper'}
-                  </div>
-                </div>
-              </div>
-
-              {/* Customer Details in Payment Modal */}
-              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/90 space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-700">
-                    <User className="h-4 w-4 text-[#12833C]" />
-                    <span>Customer Details (for Invoice & WhatsApp)</span>
-                  </div>
-                  {selectedCustomer && (
-                    <button
-                      type="button"
-                      onClick={handleClearCustomer}
-                      className="text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer"
-                    >
-                      Reset to Walk-in
-                    </button>
-                  )}
-                </div>
-
-                <div className="grid grid-cols-2 gap-2">
-                  <div>
-                    <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
-                      Mobile Number
-                    </label>
-                    <div className="relative">
-                      <Phone className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
-                      <input
-                        type="tel"
-                        value={selectedCustomer ? selectedCustomer.phone : inlinePhone}
-                        onChange={(e) => {
-                          if (selectedCustomer) setSelectedCustomer(null)
-                          handlePhoneInputChange(e.target.value)
-                        }}
-                        placeholder="10-digit Mobile..."
-                        maxLength={13}
-                        className="w-full pl-8 pr-2 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-mono font-medium outline-none focus:border-[#12833C]"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
-                      Customer Name
-                    </label>
-                    <div className="relative">
-                      <User className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
-                      <input
-                        type="text"
-                        value={selectedCustomer ? selectedCustomer.name : inlineName}
-                        onChange={(e) => {
-                          if (selectedCustomer) setSelectedCustomer(null)
-                          setInlineName(e.target.value)
-                        }}
-                        placeholder="Shopper Name..."
-                        className="w-full pl-8 pr-2 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-medium outline-none focus:border-[#12833C]"
-                      />
-                    </div>
-                  </div>
-                </div>
-
-                {selectedCustomer ? (
-                  <div className="flex items-center justify-between text-[11px] bg-emerald-50 px-2.5 py-1.5 rounded-xl border border-emerald-200 text-emerald-800">
-                    <span className="font-semibold">
-                      ✓ Attached: {selectedCustomer.name} • {selectedCustomer.phone}
-                    </span>
-                    <span className="text-[10px] font-bold bg-white px-2 py-0.5 rounded-md border border-emerald-200">
-                      🪙 {selectedCustomer.loyaltyPoints || 0} pts
-                    </span>
-                  </div>
-                ) : (
-                  <p className="text-[10px] text-slate-400 italic">
-                    Optional: Entering phone number will automatically create customer record and send WhatsApp receipt.
-                  </p>
-                )}
-              </div>
-
-              {/* Payment Mode Selector (Skipped on Zero-Value ₹0 Invoices) */}
-              {grandTotal === 0 ? (
-                <div className="p-4 rounded-2xl bg-[#FAF6EE] border border-[#C89B62] text-center space-y-1 text-xs">
-                  <div className="font-extrabold text-[#161210]">Zero-Value Invoice (100% Discount)</div>
-                  <p className="text-slate-600">
-                    No payment transaction required. Confirm below to finalize invoice <strong>{currentInvoiceNo}</strong>.
-                  </p>
-                </div>
-              ) : (
-                <>
-                  <div>
-                    <label className="text-xs font-bold text-slate-700 block mb-1.5">
-                      Payment Mode
-                    </label>
-                    <div className="grid grid-cols-4 gap-2">
-                      {[
-                        { mode: 'Cash', icon: Banknote },
-                        { mode: 'UPI', icon: Smartphone },
-                        { mode: 'Card', icon: CreditCard },
-                        { mode: 'Split', icon: Layers },
-                      ].map(({ mode, icon: Icon }) => (
-                        <button
-                          key={mode}
-                          type="button"
-                          onClick={() => {
-                            setPaymentMethod(mode as any)
-                            setUpiConfirmedByCashier(false)
-                          }}
-                          className={`py-2.5 px-2 rounded-2xl border flex flex-col items-center justify-center gap-1 text-xs font-bold transition cursor-pointer active:scale-95 ${
-                            paymentMethod === mode
-                              ? 'bg-[#161210] text-[#E8C99B] border-[#161210] shadow-md'
-                              : 'bg-white border-slate-200 text-slate-700 hover:bg-slate-50'
-                          }`}
-                        >
-                          <Icon className="h-4 w-4" />
-                          <span>{mode}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Amount-Specific Merchant UPI Payment QR Box */}
-                  {(paymentMethod === 'UPI' || (paymentMethod === 'Split' && splitDetails.upi > 0)) && (
-                    <div className="p-3.5 rounded-2xl bg-[#FAF6EE] border border-[#C89B62]/60 space-y-3 text-xs">
-                      {settings.upiId ? (
-                        <>
-                          <div className="flex items-center gap-3.5">
-                            {upiQrDataUrl ? (
-                              <img
-                                src={upiQrDataUrl}
-                                alt="UPI Payment QR"
-                                className="w-28 h-28 rounded-xl bg-white p-1.5 border border-slate-200 shrink-0"
-                              />
-                            ) : null}
-                            <div className="space-y-1 min-w-0">
-                              <div className="text-[10px] uppercase tracking-wider font-bold text-[#8A652F]">
-                                {settings.merchantUpiName || 'ALAN'} • Ref {currentInvoiceNo}
-                              </div>
-                              <div className="font-extrabold text-[#161210]">
-                                Customer Scan & Pay Amount:
-                              </div>
-                              <div className="text-lg font-black font-mono text-[#111827]">
-                                ₹{(paymentMethod === 'Split' ? splitDetails.upi : grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2 })}
-                              </div>
-                              <div className="text-[11px] font-mono text-slate-600 truncate">
-                                UPI ID: {settings.upiId}
-                              </div>
-                            </div>
-                          </div>
-
-                          <label className="flex items-start gap-2 p-2.5 rounded-xl bg-white border border-slate-200 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={upiConfirmedByCashier}
-                              onChange={(e) => setUpiConfirmedByCashier(e.target.checked)}
-                              className="mt-0.5 rounded"
-                            />
-                            <span className="text-[11px] font-semibold text-slate-800 leading-snug">
-                              I have checked our UPI app / soundbox and verified actual receipt of ₹{(paymentMethod === 'Split' ? splitDetails.upi : grandTotal).toLocaleString('en-IN', { minimumFractionDigits: 2 })} before finalizing invoice.
-                            </span>
-                          </label>
-                        </>
-                      ) : (
-                        <div className="w-full space-y-2">
-                          <div className="font-bold text-[#161210]">
-                            Configure Merchant UPI ID to display customer payment QR:
-                          </div>
-                          <div className="flex gap-2">
-                            <input
-                              type="text"
-                              value={inlineUpiId}
-                              onChange={(e) => setInlineUpiId(e.target.value)}
-                              placeholder="e.g. alan@okaxis"
-                              className="flex-1 px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg font-mono text-xs outline-none"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (!inlineUpiId.trim()) return
-                                updateSettings({ upiId: inlineUpiId.trim() })
-                                toast.success('Merchant UPI ID saved')
-                              }}
-                              className="px-3 py-1.5 rounded-lg bg-[#161210] text-[#E8C99B] font-bold cursor-pointer"
-                            >
-                              Save
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-
-            <div className="p-4 bg-slate-50 border-t border-slate-200 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setIsPaymentModalOpen(false)}
-                className="px-4 py-2 border border-slate-300 hover:bg-slate-100 rounded-xl text-xs font-bold text-slate-700 cursor-pointer"
-              >
-                Cancel
+            <footer className="shrink-0 border-t border-[#e7e1d9] p-4 bg-white flex flex-col sm:flex-row gap-2">
+              <button type="button" disabled={isProcessingPayment} className={btn} onClick={()=>setIsPaymentModalOpen(false)}>Cancel</button>
+              <button type="button" className={primary+' flex-1'} onClick={handleConfirmPayment}
+                disabled={isProcessingPayment || couponValidating || !!couponValidationError || (grandTotal>0 && ((paymentMethod==='Cash' && amountTendered<grandTotal) || (paymentMethod==='Split'&&Math.abs(splitDetails.cash+splitDetails.upi+splitDetails.card-grandTotal)>=0.005) || ((paymentMethod==='UPI'||(paymentMethod==='Split'&&splitDetails.upi>0))&&(!upiQrDataUrl||!upiConfirmedByCashier))))}>
+                {isProcessingPayment?'Finalizing…':grandTotal===0?'Finalize invoice':'Confirm payment · '+money(grandTotal)}
               </button>
-              <button
-                type="button"
-                disabled={
-                  isProcessingPayment ||
-                  (grandTotal > 0 && paymentMethod === 'UPI' && Boolean(settings.upiId) && !upiConfirmedByCashier)
-                }
-                onClick={handleConfirmPayment}
-                className="px-6 py-2 bg-[#161210] hover:bg-[#231D19] text-[#E8C99B] rounded-xl text-xs font-black shadow-md cursor-pointer disabled:opacity-45"
-              >
-                {isProcessingPayment
-                  ? 'Finalizing Invoice...'
-                  : grandTotal === 0
-                  ? 'Finalize Zero-Value Invoice'
-                  : 'Confirm Payment & Finalize Invoice'}
-              </button>
-            </div>
-          </div>
+            </footer>
+          </section>
         </div>
       )}
-
       {/* 3. COMPLETED SALE SUCCESS MODAL (Post-Payment Print & WhatsApp Share) */}
       {completedSale && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in">
-          <div className="bg-white rounded-3xl shadow-2xl border border-slate-300 w-full max-w-md overflow-hidden flex flex-col animate-in zoom-in-95 duration-150">
+        <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-sm p-0 sm:p-4">
+          <div role="dialog" aria-modal="true" aria-label="Billing details" className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl border border-stone-200 w-full max-w-md max-h-[92dvh] overflow-y-auto overscroll-contain flex flex-col">
             <div className="p-6 bg-gradient-to-br from-[#0D1117] to-[#1A212B] text-white text-center space-y-2 relative">
               <div className="w-14 h-14 rounded-2xl bg-white border-2 border-[#C9A45A] flex items-center justify-center mx-auto p-1.5 shadow-md">
                 <img src={alanLogoImg} alt="ALAN Logo" className="h-full w-auto object-contain" />
               </div>
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 border border-[#C9A45A]/50 text-[#E5BB59] text-[11px] font-bold">
+              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 border border-[#C9A45A]/50 text-[#E5BB59] text-sm font-semibold">
                 <CheckCircle2 className="h-3.5 w-3.5" />
                 <span>Invoice Finalized</span>
               </div>
-              <h3 className="text-xl font-black text-white">Sale Completed</h3>
+              <h3 className="text-xl font-bold text-white">Sale Completed</h3>
               <p className="text-xs text-[#E5BB59] font-mono">
                 {completedSale.invoiceNo}
               </p>
@@ -2074,11 +1165,11 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
               </div>
             </div>
 
-            <div className="p-4 bg-slate-50 border-t border-slate-200 grid grid-cols-3 gap-2">
+            <div className="p-4 bg-slate-50 border-t border-slate-200 grid grid-cols-2 sm:grid-cols-3 gap-2">
               <button
                 type="button"
                 onClick={() => onPrintReceipt(completedSale)}
-                className="py-2.5 px-2 bg-white border border-slate-300 hover:bg-slate-100 rounded-xl text-xs font-bold text-slate-800 flex items-center justify-center gap-1 cursor-pointer"
+                className="min-h-12 py-2.5 px-2 bg-white border border-slate-300 hover:bg-slate-100 rounded-xl text-sm font-semibold text-slate-800 flex items-center justify-center gap-1 cursor-pointer"
               >
                 <Printer className="h-3.5 w-3.5" />
                 <span>Print</span>
@@ -2086,7 +1177,7 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
               <button
                 type="button"
                 onClick={() => openWhatsAppReceipt(completedSale, completedSale.customerPhone)}
-                className="py-2.5 px-2 bg-white border border-slate-300 hover:bg-slate-100 rounded-xl text-xs font-bold text-slate-800 flex items-center justify-center gap-1 cursor-pointer"
+                className="min-h-12 py-2.5 px-2 bg-white border border-slate-300 hover:bg-slate-100 rounded-xl text-sm font-semibold text-slate-800 flex items-center justify-center gap-1 cursor-pointer"
               >
                 <MessageSquare className="h-3.5 w-3.5" />
                 <span>WhatsApp</span>
@@ -2094,7 +1185,7 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
               <button
                 type="button"
                 onClick={handleStartNewBill}
-                className="py-2.5 px-2 bg-[#161210] hover:bg-[#231D19] text-[#E8C99B] rounded-xl text-xs font-black shadow-sm cursor-pointer"
+                className="min-h-12 py-2.5 px-2 bg-[#24201d] hover:bg-[#231D19] text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
               >
                 Next Bill
               </button>
@@ -2105,21 +1196,21 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
 
       {/* 4. CUSTOMER ATTACH / SEARCH MODAL */}
       {isCustomerModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in">
-          <div className="bg-white rounded-3xl shadow-2xl border border-slate-300 w-full max-w-md overflow-hidden flex flex-col animate-in zoom-in-95 duration-150">
-            <div className="p-4 bg-[#0D1117] text-white flex items-center justify-between">
-              <h3 className="text-sm font-bold">Attach Customer to Bill</h3>
+        <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-sm p-0 sm:p-4">
+          <div role="dialog" aria-modal="true" aria-label="Billing details" className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl border border-stone-200 w-full max-w-md max-h-[92dvh] overflow-y-auto overscroll-contain flex flex-col">
+            <div className="sticky top-0 z-10 p-4 bg-[#161210] text-white flex items-center justify-between gap-2 shrink-0">
+              <h3 className="text-sm sm:text-base font-extrabold text-white">Attach Customer to Bill</h3>
               <button
                 onClick={() => setIsCustomerModalOpen(false)}
-                className="text-slate-400 hover:text-white p-1 cursor-pointer"
+                className="text-white hover:bg-white/10 min-h-11 min-w-11 flex items-center justify-center rounded-lg cursor-pointer shrink-0"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
             <div className="p-5 space-y-3.5">
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 min-[400px]:grid-cols-2 gap-2">
                 <div>
-                  <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                  <label className="text-sm font-semibold text-slate-500 uppercase block mb-1">
                     Mobile Number
                   </label>
                   <div className="relative">
@@ -2130,13 +1221,13 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
                       onChange={(e) => handlePhoneInputChange(e.target.value)}
                       placeholder="e.g. 9840123456"
                       maxLength={13}
-                      className="w-full pl-8 pr-2 py-2 border border-slate-300 rounded-xl text-xs font-mono font-bold outline-none focus:border-[#12833C]"
+                      className="w-full min-w-0 min-h-12 pl-8 pr-2 py-2.5 border border-slate-300 rounded-xl text-xs font-mono font-bold outline-none focus:border-[#a57a48]"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="text-[10px] font-bold text-slate-500 uppercase block mb-1">
+                  <label className="text-sm font-semibold text-slate-500 uppercase block mb-1">
                     Customer Name
                   </label>
                   <div className="relative">
@@ -2146,29 +1237,29 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
                       value={inlineName}
                       onChange={(e) => setInlineName(e.target.value)}
                       placeholder="Shopper Name"
-                      className="w-full pl-8 pr-2 py-2 border border-slate-300 rounded-xl text-xs font-semibold outline-none focus:border-[#12833C]"
+                      className="w-full min-w-0 min-h-12 pl-8 pr-2 py-2.5 border border-slate-300 rounded-xl text-xs font-semibold outline-none focus:border-[#a57a48]"
                     />
                   </div>
                 </div>
               </div>
 
-              {(inlinePhone.trim().length >= 7 || inlineName.trim()) && !selectedCustomer && (
+              {(inlinePhone.trim().length >= 7 || inlineName.trim() || selectedCustomer) && (
                 <button
                   type="button"
                   onClick={handleInlineCustomerSave}
-                  className="w-full py-2 bg-[#111827] hover:bg-[#1F2937] text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
+                  className="w-full min-h-12 py-2 bg-[#111827] hover:bg-[#1F2937] text-white rounded-xl text-sm font-semibold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-xs"
                 >
                   <UserPlus className="h-4 w-4" />
-                  <span>Save & Attach Customer</span>
+                  <span>{selectedCustomer ? "Use selected customer" : "Save & attach customer"}</span>
                 </button>
               )}
 
               <div className="pt-2 border-t border-slate-200">
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                  <span className="text-sm font-semibold text-slate-500 uppercase tracking-wider">
                     {inlinePhone.trim() || inlineName.trim() ? 'Matching Customers' : 'Recent Customers'}
                   </span>
-                  <span className="text-[10px] text-slate-400 font-mono">
+                  <span className="text-xs text-slate-400 font-mono">
                     {customers.length} registered
                   </span>
                 </div>
@@ -2195,27 +1286,27 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
                         }}
                         className={`p-2.5 rounded-xl border flex items-center justify-between text-xs cursor-pointer transition ${
                           selectedCustomer?.id === c.id
-                            ? 'border-[#12833C] bg-emerald-50'
-                            : 'border-slate-200 hover:border-[#12833C] hover:bg-slate-50'
+                            ? 'border-[#b9966d] bg-[#f7f2e9]'
+                            : 'border-slate-200 hover:border-[#a57a48] hover:bg-slate-50'
                         }`}
                       >
                         <div className="min-w-0">
                           <div className="font-bold text-slate-800 truncate flex items-center gap-1.5">
                             <span>{c.name}</span>
                             {selectedCustomer?.id === c.id && (
-                              <span className="text-[9px] bg-emerald-700 text-white font-black px-1.5 py-0.2 rounded">
+                              <span className="text-[9px] bg-[#805c33] text-white font-bold px-1.5 py-0.2 rounded">
                                 ACTIVE
                               </span>
                             )}
                           </div>
-                          <div className="text-[10px] text-slate-500 font-mono flex items-center gap-1 mt-0.5">
+                          <div className="text-xs text-slate-500 font-mono flex items-center gap-1 mt-0.5">
                             <Phone className="h-2.5 w-2.5 text-slate-400" />
                             <span>{c.phone}</span>
                             <span className="text-slate-300">•</span>
                             <span>Visit #{c.totalVisits || 1}</span>
                           </div>
                         </div>
-                        <span className="text-[10px] font-bold text-[#12833C] bg-emerald-100/80 px-2 py-0.5 rounded-full shrink-0">
+                        <span className="text-sm font-semibold text-[#805c33] bg-[#f7f2e9] px-2 py-0.5 rounded-full shrink-0">
                           🪙 {c.loyaltyPoints || 0} pts
                         </span>
                       </div>
@@ -2230,14 +1321,14 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
                   handleClearCustomer()
                   setIsCustomerModalOpen(false)
                 }}
-                className="px-3 py-1.5 text-xs font-bold text-rose-600 hover:bg-rose-50 rounded-xl cursor-pointer"
+                className="px-3 py-1.5 text-sm font-semibold text-rose-600 hover:bg-rose-50 rounded-xl cursor-pointer"
               >
                 Reset to Walk-in
               </button>
               <button
                 type="button"
                 onClick={() => setIsCustomerModalOpen(false)}
-                className="px-4 py-1.5 border border-slate-300 rounded-xl text-xs font-bold text-slate-700 cursor-pointer"
+                className="px-4 py-1.5 border border-slate-300 rounded-xl text-sm font-semibold text-slate-700 cursor-pointer"
               >
                 Close
               </button>
@@ -2292,14 +1383,14 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
         }
 
         return (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in">
-            <div className="bg-white rounded-3xl shadow-2xl border border-slate-300 w-full max-w-md overflow-hidden flex flex-col animate-in zoom-in-95 duration-150">
-              <div className="p-4 bg-[#161210] text-white flex items-center justify-between">
-                <h3 className="text-sm font-bold text-[#E8C99B]">Custom Manual Discount (1–100%)</h3>
+          <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-sm p-0 sm:p-4">
+            <div role="dialog" aria-modal="true" aria-label="Billing details" className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl border border-stone-200 w-full max-w-md max-h-[92dvh] overflow-y-auto overscroll-contain flex flex-col">
+              <div className="sticky top-0 z-10 p-4 bg-[#161210] text-white flex items-center justify-between gap-2 shrink-0">
+                <h3 className="text-sm sm:text-base font-extrabold text-white">Custom Manual Discount (1–100%)</h3>
                 <button
                   type="button"
                   onClick={() => setIsDiscountModalOpen(false)}
-                  className="text-slate-400 hover:text-white p-1 cursor-pointer"
+                  className="text-white hover:bg-white/10 min-h-11 min-w-11 flex items-center justify-center rounded-lg cursor-pointer shrink-0"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -2319,7 +1410,7 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
                       onChange={(e) =>
                         setCustomDiscountInput(Math.min(100, Math.max(0, Number(e.target.value || 0))))
                       }
-                      className="flex-1 px-3 py-2 border border-slate-300 rounded-xl font-mono text-sm font-bold outline-none focus:border-[#C89B62]"
+                      className="flex-1 min-w-0 min-h-12 px-3 py-2 border border-slate-300 rounded-xl font-mono text-sm font-bold outline-none focus:border-[#C89B62]"
                     />
                     <button
                       type="button"
@@ -2332,7 +1423,7 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
                 </div>
 
                 {/* Quick shortcuts */}
-                <div className="grid grid-cols-6 gap-1.5">
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
                   {[5, 10, 15, 25, 50, 100].map((pct) => (
                     <button
                       key={pct}
@@ -2340,7 +1431,7 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
                       onClick={() => setCustomDiscountInput(pct)}
                       className={`py-1.5 rounded-xl font-bold border transition cursor-pointer ${
                         safePct === pct
-                          ? 'bg-[#161210] text-[#E8C99B] border-[#161210]'
+                          ? 'bg-[#24201d] text-white border-[#161210]'
                           : 'bg-slate-50 border-slate-200 text-slate-700 hover:bg-slate-100'
                       }`}
                     >
@@ -2376,10 +1467,10 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
                       value={ownerSecretInput}
                       onChange={(e) => setOwnerSecretInput(e.target.value)}
                       placeholder="Enter Admin PIN or Password..."
-                      className="w-full px-3 py-2 bg-white border border-amber-300 rounded-lg font-mono text-xs outline-none"
+                      className="w-full min-h-12 px-3 py-2 bg-white border border-amber-300 rounded-lg font-mono text-xs outline-none"
                     />
                     {ownerAuthError && (
-                      <div className="text-rose-700 font-bold text-[11px]">{ownerAuthError}</div>
+                      <div className="text-rose-700 font-bold text-xs">{ownerAuthError}</div>
                     )}
                   </div>
                 )}
@@ -2387,7 +1478,7 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
                 <button
                   type="submit"
                   disabled={verifyingOwner}
-                  className="w-full py-2.5 rounded-xl bg-[#161210] hover:bg-[#231D19] text-[#E8C99B] font-bold cursor-pointer disabled:opacity-50"
+                  className="w-full min-h-11 py-2.5 rounded-xl bg-[#161210] hover:bg-[#2A221D] text-[#E8C99B] font-bold cursor-pointer disabled:opacity-50"
                 >
                   {verifyingOwner ? 'Verifying Owner...' : safePct === 100 ? 'Apply 100% Zero-Value Discount' : `Apply ${safePct}% Discount`}
                 </button>
@@ -2399,13 +1490,13 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
 
       {/* 6. BILL NOTES POPUP */}
       {isNotesModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4 animate-in fade-in">
-          <div className="bg-white rounded-3xl shadow-2xl border border-slate-300 w-full max-w-sm overflow-hidden flex flex-col animate-in zoom-in-95 duration-150">
-            <div className="p-4 bg-[#0D1117] text-white flex items-center justify-between">
-              <h3 className="text-sm font-bold">Bill Notes / Instructions</h3>
+        <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center bg-black/50 backdrop-blur-sm p-0 sm:p-4">
+          <div role="dialog" aria-modal="true" aria-label="Billing details" className="bg-white rounded-t-2xl sm:rounded-2xl shadow-2xl border border-stone-200 w-full max-w-sm max-h-[92dvh] overflow-y-auto overscroll-contain flex flex-col">
+            <div className="sticky top-0 z-10 p-4 bg-[#161210] text-white flex items-center justify-between gap-2 shrink-0">
+              <h3 className="text-sm sm:text-base font-extrabold text-white">Bill Notes / Instructions</h3>
               <button
                 onClick={() => setIsNotesModalOpen(false)}
-                className="text-slate-400 hover:text-white p-1 cursor-pointer"
+                className="text-white hover:bg-white/10 min-h-11 min-w-11 flex items-center justify-center rounded-lg cursor-pointer shrink-0"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -2416,7 +1507,7 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
                 onChange={(e) => setBillNotes(e.target.value)}
                 placeholder="Enter special alteration notes, customer delivery instructions..."
                 rows={3}
-                className="w-full p-2.5 border border-slate-300 rounded-xl text-xs outline-none focus:border-[#12833C]"
+                className="w-full min-h-24 p-3 border border-slate-300 rounded-xl text-xs outline-none focus:border-[#a57a48]"
               />
               <button
                 type="button"
@@ -2424,7 +1515,7 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
                   setIsNotesModalOpen(false)
                   toast.success('Notes attached to bill')
                 }}
-                className="w-full py-2 bg-emerald-gradient text-white rounded-xl text-xs font-black shadow-md cursor-pointer"
+                className="w-full min-h-11 py-2 bg-[#161210] hover:bg-[#2A221D] text-[#E8C99B] rounded-xl text-xs font-bold shadow-xs cursor-pointer"
               >
                 Save Notes
               </button>
@@ -2472,3 +1563,4 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
     </div>
   )
 }
+
