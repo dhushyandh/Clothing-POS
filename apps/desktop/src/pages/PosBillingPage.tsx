@@ -1165,27 +1165,31 @@ export const PosBillingPage: React.FC<PosBillingPageProps> = ({ onPrintReceipt, 
               </div>
             </div>
 
-            <div className="p-4 bg-slate-50 border-t border-slate-200 grid grid-cols-2 sm:grid-cols-3 gap-2">
+            <div className="p-4 bg-[#FAF7F2] border-t border-[#EAE2D6] grid grid-cols-2 sm:grid-cols-3 gap-2">
               <button
                 type="button"
-                onClick={() => onPrintReceipt(completedSale)}
-                className="min-h-12 py-2.5 px-2 bg-white border border-slate-300 hover:bg-slate-100 rounded-xl text-sm font-semibold text-slate-800 flex items-center justify-center gap-1 cursor-pointer"
+                onClick={() => {
+                  const saleToPrint = completedSale
+                  handleStartNewBill()
+                  onPrintReceipt(saleToPrint)
+                }}
+                className="min-h-11 py-2.5 px-2 bg-white border border-[#DED5C8] hover:bg-stone-50 rounded-xl text-sm font-bold text-[#1A1411] flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <Printer className="h-3.5 w-3.5" />
+                <Printer className="h-4 w-4 text-[#8A652F]" />
                 <span>Print</span>
               </button>
               <button
                 type="button"
                 onClick={() => openWhatsAppReceipt(completedSale, completedSale.customerPhone)}
-                className="min-h-12 py-2.5 px-2 bg-white border border-slate-300 hover:bg-slate-100 rounded-xl text-sm font-semibold text-slate-800 flex items-center justify-center gap-1 cursor-pointer"
+                className="min-h-11 py-2.5 px-2 bg-white border border-[#DED5C8] hover:bg-stone-50 rounded-xl text-sm font-bold text-[#1A1411] flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <MessageSquare className="h-3.5 w-3.5" />
+                <MessageSquare className="h-4 w-4 text-emerald-700" />
                 <span>WhatsApp</span>
               </button>
               <button
                 type="button"
                 onClick={handleStartNewBill}
-                className="min-h-12 py-2.5 px-2 bg-[#24201d] hover:bg-[#231D19] text-white rounded-xl text-xs font-bold shadow-sm cursor-pointer"
+                className="col-span-2 sm:col-span-1 min-h-11 py-2.5 px-2 bg-[#161210] hover:bg-[#2A221D] text-[#E8C99B] rounded-xl text-xs sm:text-sm font-bold shadow-xs cursor-pointer"
               >
                 Next Bill
               </button>

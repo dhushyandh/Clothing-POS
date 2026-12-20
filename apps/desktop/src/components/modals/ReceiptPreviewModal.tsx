@@ -212,7 +212,7 @@ export const ReceiptPreviewModal: React.FC<ReceiptPreviewModalProps> = ({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-4 animate-in fade-in duration-150">
+    <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-4 animate-in fade-in duration-150">
       <div className="bg-white rounded-2xl shadow-2xl border border-[#CBD5E1] w-full max-w-lg overflow-hidden flex flex-col max-h-[94vh]">
         {/* Modal Header */}
         <div className="px-5 py-3.5 bg-[#0D1117] text-white flex items-center justify-between">
