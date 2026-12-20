@@ -21,7 +21,7 @@ import { toast } from 'sonner'
 export const LoginPage: React.FC = () => {
   const { loginWithCredentials, loginWithGoogle, cancelGoogleLogin } = useAuthStore()
 
-  const [email, setEmail] = useState('admin@alanmenswear.com')
+  const [email, setEmail] = useState('admin')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
   const [selectedRole, setSelectedRole] = useState<'Admin' | 'Cashier 1' | 'Cashier 2'>('Admin')
@@ -159,7 +159,7 @@ export const LoginPage: React.FC = () => {
               <div className="grid grid-cols-3 gap-2 p-1 bg-slate-100 rounded-xl border border-slate-200">
                 <button
                   type="button"
-                  onClick={() => selectDemoAccount('Admin', 'admin@alanmenswear.com')}
+                  onClick={() => selectDemoAccount('Admin', 'admin')}
                   className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
                     selectedRole === 'Admin'
                       ? 'bg-gold-gradient text-[#0D1117] shadow-sm'
@@ -170,7 +170,7 @@ export const LoginPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => selectDemoAccount('Cashier 1', 'cashier1@alanmenswear.com')}
+                  onClick={() => selectDemoAccount('Cashier 1', 'cashier1')}
                   className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
                     selectedRole === 'Cashier 1'
                       ? 'bg-gold-gradient text-[#0D1117] shadow-sm'
@@ -181,7 +181,7 @@ export const LoginPage: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => selectDemoAccount('Cashier 2', 'cashier2@alanmenswear.com')}
+                  onClick={() => selectDemoAccount('Cashier 2', 'cashier2')}
                   className={`py-2 rounded-lg text-xs font-bold transition cursor-pointer ${
                     selectedRole === 'Cashier 2'
                       ? 'bg-gold-gradient text-[#0D1117] shadow-sm'
@@ -198,16 +198,16 @@ export const LoginPage: React.FC = () => {
               {/* Email */}
               <div className="space-y-1">
                 <label className="text-xs font-bold text-slate-700 block">
-                  Staff Email Address
+                  Staff Username or Email
                 </label>
                 <div className="relative">
                   <Mail className="h-4 w-4 absolute left-3.5 top-3 text-slate-400" />
                   <input
-                    type="email"
+                    type="text"
                     required
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="e.g. admin@alanmenswear.com"
+                    placeholder="e.g. admin or cashier1"
                     className="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 input-focus-glow transition-all"
                   />
                 </div>
