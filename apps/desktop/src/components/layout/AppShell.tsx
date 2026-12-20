@@ -6,6 +6,7 @@ import {
   ShoppingCart,
   Shirt,
   Boxes,
+  Ticket,
   Menu,
 } from 'lucide-react'
 import { usePosStore } from '../../stores/posStore'
@@ -72,73 +73,86 @@ export const AppShell: React.FC<AppShellProps> = ({
 
         {/* 3. Floating Rounded Corner Bottom Navigation Bar (< md:) */}
         <div className="md:hidden fixed bottom-3 inset-x-3 z-40 flex justify-center pointer-events-none">
-          <nav className="w-full max-w-md h-16 bg-[#161210]/95 backdrop-blur-xl border border-[#3A2E25] rounded-2xl shadow-[0_12px_36px_rgba(0,0,0,0.55)] flex items-center justify-around px-2 py-1 select-none pointer-events-auto">
+          <nav className="w-full max-w-md h-16 bg-[#161210]/95 backdrop-blur-xl border border-[#3A2E25] rounded-2xl shadow-[0_12px_36px_rgba(0,0,0,0.55)] flex items-center justify-around px-1.5 py-1 select-none pointer-events-auto">
             {/* Dashboard */}
             <button
               onClick={() => onSelectNav('dashboard')}
-              className={`flex flex-col items-center justify-center flex-1 py-1.5 px-1 rounded-xl transition-all cursor-pointer active:scale-95 ${
+              className={`flex flex-col items-center justify-center flex-1 min-w-0 py-1.5 px-0.5 rounded-xl transition-all cursor-pointer active:scale-95 ${
                 activeNav === 'dashboard'
-                  ? 'bg-[#1E2633] text-[#E5BB59] shadow-xs'
+                  ? 'bg-[#28201B] text-[#E8C99B] shadow-xs'
                   : 'text-[#8B949E] hover:text-white'
               }`}
             >
-              <LayoutDashboard className="h-4 w-4" />
-              <span className="text-[10px] font-bold mt-1">Dashboard</span>
+              <LayoutDashboard className="h-4 w-4 shrink-0" />
+              <span className="text-[9.5px] font-bold mt-1 truncate max-w-full">Dashboard</span>
             </button>
 
             {/* POS Billing */}
             <button
               onClick={() => onSelectNav('pos')}
-              className={`flex flex-col items-center justify-center flex-1 py-1.5 px-1 rounded-xl transition-all cursor-pointer relative active:scale-95 ${
+              className={`flex flex-col items-center justify-center flex-1 min-w-0 py-1.5 px-0.5 rounded-xl transition-all cursor-pointer relative active:scale-95 ${
                 activeNav === 'pos'
-                  ? 'bg-[#1E2633] text-[#E5BB59] shadow-xs'
+                  ? 'bg-[#28201B] text-[#E8C99B] shadow-xs'
                   : 'text-[#8B949E] hover:text-white'
               }`}
             >
               <div className="relative">
-                <ShoppingCart className="h-4 w-4" />
+                <ShoppingCart className="h-4 w-4 shrink-0" />
                 {totalCartUnits > 0 && (
-                  <span className="absolute -top-1.5 -right-2 bg-[#C9A45A] text-[#0D1117] text-[9px] font-black rounded-full w-4 h-4 flex items-center justify-center ring-2 ring-[#0D1117]">
+                  <span className="absolute -top-1.5 -right-2 bg-[#C89B62] text-[#161210] text-[9px] font-black rounded-full w-4 h-4 flex items-center justify-center ring-2 ring-[#161210]">
                     {totalCartUnits}
                   </span>
                 )}
               </div>
-              <span className="text-[10px] font-bold mt-1">POS Bill</span>
+              <span className="text-[9.5px] font-bold mt-1 truncate max-w-full">POS Bill</span>
             </button>
 
             {/* Products */}
             <button
               onClick={() => onSelectNav('products')}
-              className={`flex flex-col items-center justify-center flex-1 py-1.5 px-1 rounded-xl transition-all cursor-pointer active:scale-95 ${
+              className={`flex flex-col items-center justify-center flex-1 min-w-0 py-1.5 px-0.5 rounded-xl transition-all cursor-pointer active:scale-95 ${
                 activeNav === 'products'
-                  ? 'bg-[#1E2633] text-[#E5BB59] shadow-xs'
+                  ? 'bg-[#28201B] text-[#E8C99B] shadow-xs'
                   : 'text-[#8B949E] hover:text-white'
               }`}
             >
-              <Shirt className="h-4 w-4" />
-              <span className="text-[10px] font-bold mt-1">Products</span>
+              <Shirt className="h-4 w-4 shrink-0" />
+              <span className="text-[9.5px] font-bold mt-1 truncate max-w-full">Products</span>
             </button>
 
             {/* Inventory */}
             <button
               onClick={() => onSelectNav('inventory')}
-              className={`flex flex-col items-center justify-center flex-1 py-1.5 px-1 rounded-xl transition-all cursor-pointer active:scale-95 ${
+              className={`flex flex-col items-center justify-center flex-1 min-w-0 py-1.5 px-0.5 rounded-xl transition-all cursor-pointer active:scale-95 ${
                 activeNav === 'inventory'
-                  ? 'bg-[#1E2633] text-[#E5BB59] shadow-xs'
+                  ? 'bg-[#28201B] text-[#E8C99B] shadow-xs'
                   : 'text-[#8B949E] hover:text-white'
               }`}
             >
-              <Boxes className="h-4 w-4" />
-              <span className="text-[10px] font-bold mt-1">Inventory</span>
+              <Boxes className="h-4 w-4 shrink-0" />
+              <span className="text-[9.5px] font-bold mt-1 truncate max-w-full">Inventory</span>
+            </button>
+
+            {/* Influencers & Coupons */}
+            <button
+              onClick={() => onSelectNav('influencers')}
+              className={`flex flex-col items-center justify-center flex-1 min-w-0 py-1.5 px-0.5 rounded-xl transition-all cursor-pointer active:scale-95 ${
+                activeNav === 'influencers'
+                  ? 'bg-[#28201B] text-[#E8C99B] shadow-xs'
+                  : 'text-[#8B949E] hover:text-white'
+              }`}
+            >
+              <Ticket className="h-4 w-4 shrink-0" />
+              <span className="text-[9.5px] font-bold mt-1 truncate max-w-full">Influencers</span>
             </button>
 
             {/* More Menu Drawer */}
             <button
               onClick={() => setIsMobileSidebarOpen(true)}
-              className="flex flex-col items-center justify-center flex-1 py-1.5 px-1 rounded-xl text-[#8B949E] hover:text-white transition-all cursor-pointer active:scale-95"
+              className="flex flex-col items-center justify-center flex-1 min-w-0 py-1.5 px-0.5 rounded-xl text-[#8B949E] hover:text-white transition-all cursor-pointer active:scale-95"
             >
-              <Menu className="h-4 w-4" />
-              <span className="text-[10px] font-bold mt-1">More</span>
+              <Menu className="h-4 w-4 shrink-0" />
+              <span className="text-[9.5px] font-bold mt-1 truncate max-w-full">More</span>
             </button>
           </nav>
         </div>
