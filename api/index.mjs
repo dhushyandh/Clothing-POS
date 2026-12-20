@@ -59,6 +59,8 @@ import { Pool, neon } from "@neondatabase/serverless";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { fileURLToPath } from "node:url";
+var __configDir = path.dirname(fileURLToPath(import.meta.url));
 var envLoaded = false;
 function loadLocalEnvOnce() {
   if (envLoaded) return;
@@ -67,7 +69,9 @@ function loadLocalEnvOnce() {
   const candidates = [
     path.resolve(process.cwd(), ".env"),
     path.resolve(process.cwd(), "apps", "desktop", ".env"),
-    path.resolve(process.cwd(), "..", "..", ".env")
+    path.resolve(process.cwd(), "..", ".env"),
+    path.resolve(process.cwd(), "..", "..", ".env"),
+    path.resolve(__configDir, "..", ".env")
   ];
   for (const filePath of candidates) {
     try {
@@ -166,7 +170,22 @@ function generateExclusiveCouponCode() {
   return `ALAN-${suffix}`;
 }
 function normalizeCouponCode(raw) {
-  return String(raw || "").trim().toUpperCase().replace(/\s+/g, "");
+  let value = String(raw || "").trim();
+  if (/^https?:\/\//i.test(value) || /[?&](?:coupon|code)=/i.test(value)) {
+    try {
+      const parsed = new URL(value.startsWith("http") ? value : `https://alan.local/?${value.replace(/^[/?]+/, "")}`);
+      const fromParam = parsed.searchParams.get("coupon") || parsed.searchParams.get("code");
+      if (fromParam) {
+        value = fromParam;
+      }
+    } catch {
+      const m = value.match(/[?&](?:coupon|code)=([^&#]+)/i);
+      if (m?.[1]) {
+        value = decodeURIComponent(m[1]);
+      }
+    }
+  }
+  return value.trim().toUpperCase().replace(/\s+/g, "");
 }
 function hashIp(ip) {
   return crypto2.createHash("sha256").update(`alan-ip:${ip}`).digest("hex").slice(0, 24);
@@ -2196,6 +2215,70 @@ async function handleCheckoutWithCoupon(req, res) {
     return res.json(500, { success: false, error: err?.message || "Checkout transaction failed" });
   }
 }
+async function handlePublicGetCoupon(req, res, rawCode) {
+  const rl = await checkRateLimit(`pubcpn:${req.ip}`, 40, 60);
+  if (!rl.allowed) {
+    return res.json(429, { success: false, error: "Too many requests. Please try again in a moment." });
+  }
+  const code = normalizeCouponCode(rawCode);
+  if (!code || code.length < 2 || code.length > 64) {
+    return res.json(400, { success: false, error: "Invalid coupon code." });
+  }
+  try {
+    const sql = getSql();
+    const rows = await sql`
+      SELECT
+        c.coupon_code,
+        c.coupon_name,
+        c.coupon_type,
+        c.discount_percent,
+        c.min_purchase_paise,
+        c.max_discount_paise,
+        c.starts_at,
+        c.expires_at,
+        c.max_redemptions,
+        c.redemption_count,
+        c.one_per_customer,
+        c.allow_stacking,
+        c.status,
+        c.assigned_customer_name,
+        i.name AS influencer_name
+      FROM coupons c
+      LEFT JOIN influencers i ON i.id = c.influencer_id
+      WHERE c.coupon_code = ${code}
+      LIMIT 1;
+    `;
+    const c = rows[0];
+    if (!c) {
+      return res.json(404, {
+        success: false,
+        error: "This ALAN coupon code was not found or may have been removed."
+      });
+    }
+    const displayStatus = computeCouponDisplayStatus(c);
+    const assignedFirstName = c.assigned_customer_name ? String(c.assigned_customer_name).trim().split(/\s+/)[0] : null;
+    return res.json(200, {
+      success: true,
+      coupon: {
+        couponCode: c.coupon_code,
+        couponName: c.coupon_name,
+        couponType: c.coupon_type,
+        influencerName: c.influencer_name || null,
+        discountPercent: Number(c.discount_percent),
+        minPurchaseRupees: Number((Number(c.min_purchase_paise || 0) / 100).toFixed(2)),
+        maxDiscountRupees: c.max_discount_paise !== null && c.max_discount_paise !== void 0 ? Number((Number(c.max_discount_paise) / 100).toFixed(2)) : null,
+        startsAt: c.starts_at,
+        expiresAt: c.expires_at,
+        onePerCustomer: Boolean(c.one_per_customer),
+        allowStacking: Boolean(c.allow_stacking),
+        displayStatus,
+        assignedToFirstName: assignedFirstName
+      }
+    });
+  } catch (err) {
+    return res.json(500, { success: false, error: err?.message || "Could not load coupon details" });
+  }
+}
 
 // server/router.ts
 async function routeApiRequest(req, res) {
@@ -2276,6 +2359,10 @@ async function routeApiRequest(req, res) {
     const cpnMatch = path2.match(/^\/api\/coupons\/([^/]+)$/);
     if (cpnMatch && (method === "PATCH" || method === "PUT")) {
       return await handleUpdateCoupon(req, res, decodeURIComponent(cpnMatch[1]));
+    }
+    const pubCpnMatch = path2.match(/^\/api\/public\/coupon\/([^/]+)$/);
+    if (pubCpnMatch && method === "GET") {
+      return await handlePublicGetCoupon(req, res, decodeURIComponent(pubCpnMatch[1]));
     }
     return res.json(404, { success: false, error: `API route not found: ${method} ${path2}` });
   } catch (err) {

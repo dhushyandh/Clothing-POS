@@ -1,8 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import {
   BarChart3,
-  CheckCircle2,
   Copy,
   Download,
   Edit3,
@@ -17,15 +16,13 @@ import {
   Share2,
   ShieldAlert,
   Ticket,
-  ToggleLeft,
-  ToggleRight,
   UserPlus,
   Users,
   X,
 } from 'lucide-react'
 import { toast } from 'sonner'
 import alanLogoImg from '../assets/alan-logo.png'
-import { buildCouponShareUrl, couponsApi } from '../services/api/apiClient'
+import { couponsApi } from '../services/api/apiClient'
 import { useAuthStore } from '../stores/authStore'
 import { usePosStore } from '../stores/posStore'
 
@@ -53,6 +50,41 @@ function generatePreviewCode(type: 'public' | 'exclusive'): string {
   return type === 'exclusive' ? `ALAN-${s}` : `PROMO${s.slice(0, 4)}`
 }
 
+
+const fieldClass = 'w-full min-w-0 min-h-12 rounded-xl border border-[#ded8ce] bg-[#faf9f7] px-3 text-base text-[#25211e] outline-none focus:ring-2 focus:ring-[#b9966d]/50'
+const secondaryButton = 'inline-flex items-center justify-center gap-2 min-h-11 px-3 py-2 rounded-xl border border-[#ded8ce] bg-white text-sm font-semibold text-[#39312b] hover:bg-[#f7f4ef] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9a7546]'
+const primaryButton = 'inline-flex items-center justify-center gap-2 min-h-11 px-3 py-2 rounded-xl bg-[#24201d] text-white text-sm font-semibold hover:bg-[#3b332c] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9a7546]'
+
+function formatDate(value: string, withTime = false) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '—' : date.toLocaleString('en-IN', withTime ? { dateStyle: 'medium', timeStyle: 'short' } : { dateStyle: 'medium' })
+}
+
+function safeExternalUrl(value?: string): string | undefined {
+  try { const url = new URL(value || ''); return ['http:', 'https:'].includes(url.protocol) ? url.href : undefined } catch { return undefined }
+}
+
+function escapeHtml(value: unknown) {
+  const entities: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }
+  return String(value ?? '').replace(/[&<>"']/g, c => entities[c] || c)
+}
+
+async function copyText(value: string, message: string) {
+  try { await navigator.clipboard.writeText(value); toast.success(message) } catch { toast.error('Could not copy. Please select the code manually.') }
+}
+
+function Status({ value }: { value: string }) {
+  return <span className={'shrink-0 text-[11px] sm:text-xs font-semibold rounded-full border px-2.5 py-1 ' + (STATUS_BADGE[value] || 'bg-stone-100 text-stone-700 border-stone-200')}>{value}</span>
+}
+
+function Stat({ label, value }: { label: string; value: React.ReactNode }) {
+  return <div className="min-w-0"><p className="text-xs text-stone-500 font-medium">{label}</p><p className="mt-1 font-semibold text-sm break-words tabular-nums">{value}</p></div>
+}
+
+function Metric({ label, value }: { label: string; value: React.ReactNode }) {
+  return <div className="min-w-0 rounded-2xl bg-white border border-[#e7e1d9] p-4 sm:p-5"><p className="text-sm text-stone-600 font-medium">{label}</p><p className="text-2xl sm:text-[28px] leading-tight font-bold mt-2 tabular-nums break-words">{value}</p></div>
+}
+
 export const InfluencersPage: React.FC = () => {
   const { currentUser, serverAuthenticated, logout } = useAuthStore()
   const { customers } = usePosStore()
@@ -60,6 +92,9 @@ export const InfluencersPage: React.FC = () => {
 
   const [subTab, setSubTab] = useState<SubTab>('influencers')
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
+  const [influencerOptions, setInfluencerOptions] = useState<any[]>([])
+  const requestVersion = useRef(0)
 
   // Data
   const [influencers, setInfluencers] = useState<any[]>([])
@@ -93,6 +128,7 @@ export const InfluencersPage: React.FC = () => {
 
   const [qrModalCoupon, setQrModalCoupon] = useState<any | null>(null)
   const [qrModalDataUrl, setQrModalDataUrl] = useState('')
+  const qrRequest = useRef(0)
 
   const [reinstateTarget, setReinstateTarget] = useState<any | null>(null)
   const [reinstateReason, setReinstateReason] = useState('')
@@ -133,13 +169,15 @@ export const InfluencersPage: React.FC = () => {
   })
 
   const loadData = useCallback(async () => {
+    const request = ++requestVersion.current
     if (!serverAuthenticated) {
       setLoading(false)
       return
     }
     setLoading(true)
+    setLoadError('')
     try {
-      const [infRes, cpnRes, rdmRes] = await Promise.all([
+      const [infRes, cpnRes, rdmRes, allInfRes] = await Promise.all([
         couponsApi.listInfluencers({
           search: infSearch || undefined,
           status: infStatusFilter || undefined,
@@ -155,8 +193,12 @@ export const InfluencersPage: React.FC = () => {
           search: redemptionSearch || undefined,
           influencerId: couponInfluencerFilter || undefined,
         }),
+        couponsApi.listInfluencers(),
       ])
 
+      if (request !== requestVersion.current) return
+      if (![infRes, cpnRes, rdmRes, allInfRes].every(r => r?.success)) throw new Error('Unable to load live data. Please retry.')
+      setInfluencerOptions(allInfRes.influencers || [])
       if (infRes?.success) setInfluencers(infRes.influencers || [])
       if (cpnRes?.success) {
         setCoupons(cpnRes.coupons || [])
@@ -164,9 +206,9 @@ export const InfluencersPage: React.FC = () => {
       }
       if (rdmRes?.success) setRedemptions(rdmRes.redemptions || [])
     } catch (err: any) {
-      toast.error(err?.message || 'Failed to load influencer & coupon data')
+      if (request === requestVersion.current) setLoadError(err?.message || 'Failed to load influencer & coupon data')
     } finally {
-      setLoading(false)
+      if (request === requestVersion.current) setLoading(false)
     }
   }, [
     serverAuthenticated,
@@ -181,7 +223,8 @@ export const InfluencersPage: React.FC = () => {
   ])
 
   useEffect(() => {
-    loadData()
+    const timer = window.setTimeout(() => { void loadData() }, 250)
+    return () => { window.clearTimeout(timer); requestVersion.current++ }
   }, [loadData])
 
   const openAddInfluencer = () => {
@@ -238,6 +281,8 @@ export const InfluencersPage: React.FC = () => {
       } else {
         toast.error(res?.error || 'Failed to save influencer')
       }
+    } catch (err: any) {
+      toast.error(err?.message || 'Request failed. Please try again.')
     } finally {
       setSubmitting(false)
     }
@@ -310,11 +355,12 @@ export const InfluencersPage: React.FC = () => {
   const handleSaveCoupon = async (e: React.FormEvent) => {
     e.preventDefault()
     if (submitting) return
+    if (new Date(couponForm.expiresAt).getTime() <= new Date(couponForm.startsAt).getTime()) { toast.error('Expiry must be after the start date'); return }
     setSubmitting(true)
     try {
       const payload = {
         couponName: couponForm.couponName.trim(),
-        couponCode: couponForm.couponCode.trim() || undefined,
+        couponCode: couponForm.couponType === 'exclusive' && !editingCoupon ? undefined : couponForm.couponCode.trim() || undefined,
         couponType: couponForm.couponType,
         influencerId: couponForm.influencerId || null,
         discountPercent: Math.min(100, Math.max(1, Math.round(Number(couponForm.discountPercent)))),
@@ -347,6 +393,8 @@ export const InfluencersPage: React.FC = () => {
       } else {
         toast.error(res?.error || 'Failed to save coupon')
       }
+    } catch (err: any) {
+      toast.error(err?.message || 'Request failed. Please try again.')
     } finally {
       setSubmitting(false)
     }
@@ -364,17 +412,19 @@ export const InfluencersPage: React.FC = () => {
   }
 
   const openCouponQrModal = async (c: any) => {
+    const request = ++qrRequest.current
+    setQrModalDataUrl('')
     setQrModalCoupon(c)
     try {
-      // Encodes clickable public pass URL (`https://.../?coupon=CODE`) using the unified coupon identifier
-      const url = await QRCode.toDataURL(buildCouponShareUrl(c.couponCode), {
+      // Optional QR encodes ONLY the same unified coupon identifier
+      const url = await QRCode.toDataURL(c.couponCode, {
         width: 260,
         margin: 2,
         errorCorrectionLevel: 'M',
       })
-      setQrModalDataUrl(url)
+      if (request === qrRequest.current) setQrModalDataUrl(url)
     } catch {
-      setQrModalDataUrl('')
+      if (request === qrRequest.current) { setQrModalDataUrl(''); toast.error('Could not generate QR. You can still use the coupon code.') }
     }
   }
 
@@ -423,7 +473,7 @@ export const InfluencersPage: React.FC = () => {
       ctx.fillText(`With ${c.influencerName}`, 320, 298)
     }
 
-    const qrUrl = await QRCode.toDataURL(buildCouponShareUrl(c.couponCode), { width: 320, margin: 2 })
+    const qrUrl = await QRCode.toDataURL(c.couponCode, { width: 320, margin: 2 })
     const qrImg = new Image()
     qrImg.src = qrUrl
     await new Promise<void>((r) => {
@@ -450,18 +500,16 @@ export const InfluencersPage: React.FC = () => {
   }
 
   const handleShareCoupon = async (c: any) => {
-    const link = buildCouponShareUrl(c.couponCode)
-    const shareText = `ALAN Exclusive Offer: Use code ${c.couponCode} for ${c.discountPercent}% OFF in-store! Valid till ${new Date(c.expiresAt).toLocaleDateString('en-IN')}. View pass: ${link}`
+    const shareText = `ALAN Offer: Use code ${c.couponCode} for ${c.discountPercent}% OFF in-store! Valid till ${new Date(c.expiresAt).toLocaleDateString('en-IN')}.`
     if (navigator.share) {
       try {
-        await navigator.share({ title: `ALAN Coupon ${c.couponCode}`, text: shareText, url: link })
+        await navigator.share({ title: `ALAN Coupon ${c.couponCode}`, text: shareText })
         return
       } catch {
         // fallback to clipboard
       }
     }
-    navigator.clipboard.writeText(shareText)
-    toast.success('Coupon link & share message copied to clipboard')
+    await copyText(shareText, 'Coupon share message copied')
   }
 
   const handlePrintCoupon = (c: any) => {
@@ -471,15 +519,15 @@ export const InfluencersPage: React.FC = () => {
       return
     }
     w.document.write(`
-      <html><head><title>ALAN Coupon - ${c.couponCode}</title></head>
+      <html><head><title>ALAN Coupon - ${escapeHtml(c.couponCode)}</title></head>
       <body style="font-family: sans-serif; text-align: center; padding: 24px;">
         <h2 style="margin: 0 0 6px;">ALAN</h2>
         <div style="font-size: 12px; color: #555; margin-bottom: 12px;">STORE COUPON</div>
-        <div style="font-size: 32px; font-weight: 800; margin-bottom: 8px;">${c.discountPercent}% OFF</div>
-        ${c.influencerName ? `<div style="font-size: 13px; margin-bottom: 10px;">Influencer: <b>${c.influencerName}</b></div>` : ''}
+        <div style="font-size: 32px; font-weight: 800; margin-bottom: 8px;">${escapeHtml(c.discountPercent)}% OFF</div>
+        ${c.influencerName ? `<div style="font-size: 13px; margin-bottom: 10px;">Influencer: <b>${escapeHtml(c.influencerName)}</b></div>` : ''}
         ${qrModalDataUrl ? `<img src="${qrModalDataUrl}" style="width: 180px; height: 180px; margin: 10px auto; display: block;" />` : ''}
         <div style="font-family: monospace; font-size: 22px; font-weight: 800; border: 2px dashed #111; padding: 8px 14px; display: inline-block; margin-top: 8px;">
-          ${c.couponCode}
+          ${escapeHtml(c.couponCode)}
         </div>
         <div style="font-size: 11px; color: #444; margin-top: 12px;">
           Show this QR or mention the code at ALAN billing.<br/>
@@ -505,643 +553,302 @@ export const InfluencersPage: React.FC = () => {
       } else {
         toast.error(res?.error || 'Reinstatement failed')
       }
+    } catch (err: any) {
+      toast.error(err?.message || 'Request failed. Please try again.')
     } finally {
       setSubmitting(false)
     }
   }
 
+  const actionDisabled = !serverAuthenticated || submitting
+  const filtered = subTab === 'influencers' ? influencers : subTab === 'coupons' ? coupons : redemptions
+  const hasFilters = Boolean(subTab === 'influencers' ? infSearch || infStatusFilter : subTab === 'coupons' ? couponSearch || couponStatusFilter || couponInfluencerFilter || fromDate || toDate : redemptionSearch || couponInfluencerFilter)
+  const clearFilters = () => {
+    if (subTab === 'influencers') { setInfSearch(''); setInfStatusFilter('') }
+    else if (subTab === 'coupons') { setCouponSearch(''); setCouponStatusFilter(''); setCouponInfluencerFilter(''); setFromDate(''); setToDate('') }
+    else { setRedemptionSearch(''); setCouponInfluencerFilter('') }
+  }
+
   return (
-    <div className="p-4 sm:p-6 space-y-5 max-w-[1720px] mx-auto">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div>
-          <h2 className="text-xl sm:text-2xl font-extrabold text-[#111827] tracking-tight">
-            Influencers & Coupons
-          </h2>
-          <p className="text-xs text-slate-500">
-            Manage influencer partnerships, public promo codes, exclusive single-use giveaway coupons, and redemptions
-          </p>
+    <div className="min-w-0 w-full max-w-[1600px] mx-auto p-3 sm:p-6 xl:p-8 space-y-5 sm:space-y-6 text-[#25211e]">
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div className="min-w-0">
+          <h1 className="text-2xl sm:text-[32px] leading-tight font-bold tracking-tight">Influencers &amp; coupons</h1>
+          <p className="mt-1.5 text-sm text-stone-600">Manage partnerships, store offers and redemptions.</p>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={loadData}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700 cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
+        <div className="flex w-full sm:w-auto gap-2 items-center">
+          <button type="button" onClick={loadData} disabled={loading || !serverAuthenticated} className={secondaryButton + ' shrink-0'} aria-label="Refresh data" title="Refresh data">
+            <RefreshCw className={'size-[18px] ' + (loading ? 'animate-spin' : '')} />
+            <span className="hidden sm:inline">Refresh</span>
           </button>
-
           {isAdmin && (
-            <>
-              <button
-                type="button"
-                onClick={openAddInfluencer}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#C89B62] bg-[#FAF6EE] hover:bg-[#F3E9D7] text-[#5C411C] text-xs font-bold cursor-pointer"
-              >
-                <UserPlus className="w-3.5 h-3.5" />
-                Add Influencer
-              </button>
-              <button
-                type="button"
-                onClick={() => openCreateCoupon()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#161210] hover:bg-[#231D19] text-[#E8C99B] text-xs font-bold shadow-sm cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                Create Coupon
-              </button>
-            </>
+            <button type="button" disabled={actionDisabled} onClick={subTab === 'influencers' ? openAddInfluencer : () => openCreateCoupon()} className={primaryButton + ' flex-1 sm:flex-none'}>
+              {subTab === 'influencers' ? <UserPlus className="size-5" /> : <Plus className="size-5" />}
+              {subTab === 'influencers' ? 'Add influencer' : 'Create coupon'}
+            </button>
           )}
         </div>
-      </div>
+      </header>
 
       {!serverAuthenticated && (
-        <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900">
-          <div className="flex items-center gap-3">
-            <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0" />
-            <div>
-              <strong>Server Session Required:</strong> You are currently in an offline or expired local session. Sign in again while online to manage live influencer profiles and coupons.
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => logout()}
-            className="px-3.5 py-2 rounded-lg bg-[#161210] text-[#E8C99B] hover:bg-[#231D19] font-bold text-xs shrink-0 cursor-pointer"
-          >
-            Sign Out & Re-Sign In
+        <section className="rounded-2xl border border-amber-200 bg-amber-50 p-4 flex flex-col sm:flex-row items-start sm:items-center gap-3 text-sm">
+          <ShieldAlert className="size-5 text-amber-800 shrink-0" />
+          <div className="flex-1"><p className="font-semibold text-amber-950">Online session required</p><p className="mt-1 text-amber-900">Sign in online to manage live coupons and influencer data.</p></div>
+          <button type="button" onClick={() => logout()} className={secondaryButton}>Sign in again</button>
+        </section>
+      )}
+
+      <nav aria-label="Influencer management sections" className="grid grid-cols-3 rounded-2xl bg-white border border-[#e7e1d9] p-1.5 gap-1 sm:max-w-[640px]">
+        {([{ id: 'influencers', label: 'Influencers', icon: Users }, { id: 'coupons', label: 'Coupons', icon: Ticket }, { id: 'redemptions', label: 'History', icon: BarChart3 }] as const).map(({ id, label, icon: Icon }) => (
+          <button key={id} type="button" aria-pressed={subTab === id} onClick={() => setSubTab(id)}
+            className={'min-w-0 min-h-12 px-1 sm:px-4 rounded-xl flex items-center justify-center gap-1.5 text-[12px] sm:text-sm font-semibold transition focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#9a7546] ' + (subTab === id ? 'bg-[#24201d] text-white' : 'text-stone-600 hover:bg-stone-100')}>
+            <Icon className="size-[17px] shrink-0" /><span>{label}</span>
           </button>
-        </div>
-      )}
+        ))}
+      </nav>
 
-      {/* Sub-Navigation */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-200 pb-2">
-        {(
-          [
-            { id: 'influencers', label: 'Influencers', icon: Users },
-            { id: 'coupons', label: 'Coupons & Dashboard', icon: Ticket },
-            { id: 'redemptions', label: 'Redemption History', icon: BarChart3 },
-          ] as { id: SubTab; label: string; icon: any }[]
-        ).map((t) => {
-          const Icon = t.icon
-          const active = subTab === t.id
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setSubTab(t.id)}
-              className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
-                active
-                  ? 'bg-[#161210] text-[#E8C99B] shadow-xs'
-                  : 'text-slate-600 hover:bg-white hover:text-slate-900'
-              }`}
-            >
-              <Icon className="w-3.5 h-3.5" />
-              {t.label}
-            </button>
-          )
-        })}
-      </div>
-
-      {/* TAB 1: INFLUENCERS */}
-      {subTab === 'influencers' && (
-        <div className="space-y-4">
-          <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-wrap items-center gap-3">
-            <div className="relative flex-1 min-w-[220px]">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-              <input
-                value={infSearch}
-                onChange={(e) => setInfSearch(e.target.value)}
-                placeholder="Search influencer name, @username, mobile..."
-                className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs outline-none focus:border-[#C89B62]"
-              />
-            </div>
-            <select
-              value={infStatusFilter}
-              onChange={(e) => setInfStatusFilter(e.target.value)}
-              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium"
-            >
-              <option value="">All Status</option>
-              <option value="active">Active</option>
-              <option value="inactive">Inactive</option>
-            </select>
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase text-slate-500 font-bold">
-                    <th className="py-3 px-4">Influencer</th>
-                    <th className="py-3 px-4">Contact / Social</th>
-                    <th className="py-3 px-4 text-right">Coupons (Active / Exp)</th>
-                    <th className="py-3 px-4 text-right">Redemptions</th>
-                    <th className="py-3 px-4 text-right">Sales Generated</th>
-                    <th className="py-3 px-4 text-right">Discounts Given</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {influencers.length === 0 ? (
-                    <tr>
-                      <td colSpan={8} className="py-12 text-center text-slate-500">
-                        No influencers added yet. Click &ldquo;Add Influencer&rdquo; to register your first partner.
-                      </td>
-                    </tr>
-                  ) : (
-                    influencers.map((inf) => (
-                      <tr key={inf.id} className="hover:bg-slate-50/70">
-                        <td className="py-3 px-4">
-                          <div className="font-bold text-slate-900">{inf.name}</div>
-                          {inf.instagramUsername && (
-                            <div className="text-[11px] text-slate-500">{inf.instagramUsername}</div>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-slate-600">
-                          {inf.phone && <div className="font-mono text-[11px]">{inf.phone}</div>}
-                          {inf.socialProfileUrl && (
-                            <a
-                              href={inf.socialProfileUrl}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-[11px] text-[#8A652F] hover:underline"
-                            >
-                              Profile <ExternalLink className="w-2.5 h-2.5" />
-                            </a>
-                          )}
-                          {!inf.phone && !inf.socialProfileUrl && <span className="text-slate-400">—</span>}
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono">
-                          <span className="font-bold text-slate-900">{inf.couponsCount}</span>
-                          <span className="text-slate-400 ml-1">
-                            ({inf.activeOffers} act / {inf.expiredOffers} exp)
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
-                          {inf.totalRedemptions}
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
-                          {formatMoney(inf.totalSalesGeneratedRupees)}
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono text-amber-800">
-                          {formatMoney(inf.totalDiscountsProvidedRupees)}
-                        </td>
-                        <td className="py-3 px-4">
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
-                              inf.status === 'active'
-                                ? 'bg-slate-900 text-[#E8C99B] border-slate-800'
-                                : 'bg-slate-100 text-slate-500 border-slate-200'
-                            }`}
-                          >
-                            {inf.status}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-right whitespace-nowrap space-x-1.5">
-                          <button
-                            type="button"
-                            onClick={() => openInfluencerProfile(inf.id)}
-                            className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 font-semibold text-slate-700 inline-flex items-center gap-1 cursor-pointer"
-                          >
-                            <Eye className="w-3 h-3" />
-                            Profile
-                          </button>
-                          {isAdmin && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => openCreateCoupon(inf.id)}
-                                className="px-2.5 py-1 rounded-lg bg-[#FAF6EE] border border-[#C89B62]/60 text-[#5C411C] font-bold cursor-pointer"
-                              >
-                                + Coupon
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => openEditInfluencer(inf)}
-                                className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 font-semibold cursor-pointer"
-                              >
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => toggleInfluencerActive(inf)}
-                                className="px-2 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-600 cursor-pointer"
-                                title={inf.status === 'active' ? 'Deactivate' : 'Activate'}
-                              >
-                                {inf.status === 'active' ? 'Deactivate' : 'Activate'}
-                              </button>
-                            </>
-                          )}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 2: COUPONS & DASHBOARD */}
-      {subTab === 'coupons' && (
-        <div className="space-y-4">
-          {/* 5 Real Database KPI Cards */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
-            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
-              <span className="text-[11px] font-semibold uppercase text-slate-500">Active Coupons</span>
-              <div className="text-2xl font-extrabold text-[#111827] mt-1">{summary.activeCoupons}</div>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
-              <span className="text-[11px] font-semibold uppercase text-slate-500">Redeemed Coupons</span>
-              <div className="text-2xl font-extrabold text-[#111827] mt-1">{summary.redeemedCoupons}</div>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
-              <span className="text-[11px] font-semibold uppercase text-slate-500">Expired Coupons</span>
-              <div className="text-2xl font-extrabold text-rose-600 mt-1">{summary.expiredCoupons}</div>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
-              <span className="text-[11px] font-semibold uppercase text-slate-500">Total Sales Generated</span>
-              <div className="text-2xl font-extrabold text-[#111827] mt-1">
-                {formatMoney(summary.totalSalesGeneratedRupees)}
+      {serverAuthenticated && (
+        <>
+          {subTab === 'coupons' && (
+            <section aria-label="Coupon performance" className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-2.5 sm:gap-3">
+              <div className="col-span-2 md:col-span-1 rounded-2xl bg-[#24201d] text-white p-4 sm:p-5 min-w-0">
+                <div className="text-sm text-[#e4c9a5] font-medium">Sales generated</div>
+                <div className="text-2xl sm:text-[28px] font-bold mt-2 tabular-nums break-words">{formatMoney(summary.totalSalesGeneratedRupees)}</div>
               </div>
-            </div>
-            <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
-              <span className="text-[11px] font-semibold uppercase text-slate-500">Total Discounts Provided</span>
-              <div className="text-2xl font-extrabold text-[#8A652F] mt-1">
-                {formatMoney(summary.totalDiscountsProvidedRupees)}
+              <Metric label="Active coupons" value={summary.activeCoupons} />
+              <Metric label="Redeemed coupons" value={summary.redeemedCoupons} />
+              <Metric label="Expired coupons" value={summary.expiredCoupons} />
+              <Metric label="Discounts given" value={formatMoney(summary.totalDiscountsProvidedRupees)} />
+            </section>
+          )}
+
+          <section className="bg-white border border-[#e7e1d9] rounded-2xl p-3 sm:p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <div className="relative flex-1 min-w-0">
+                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-5 text-stone-400 pointer-events-none" />
+                <input aria-label={'Search ' + subTab} value={subTab === 'influencers' ? infSearch : subTab === 'coupons' ? couponSearch : redemptionSearch}
+                  onChange={e => subTab === 'influencers' ? setInfSearch(e.target.value) : subTab === 'coupons' ? setCouponSearch(e.target.value) : setRedemptionSearch(e.target.value)}
+                  placeholder={subTab === 'influencers' ? 'Name, username or mobile' : subTab === 'coupons' ? 'Search coupon code or name' : 'Search invoice or customer'}
+                  className={fieldClass + ' pl-11'} />
               </div>
+              {subTab === 'influencers' && (
+                <select aria-label="Influencer status" value={infStatusFilter} onChange={e => setInfStatusFilter(e.target.value)} className={fieldClass + ' sm:w-44'}>
+                  <option value="">All statuses</option><option value="active">Active</option><option value="inactive">Inactive</option>
+                </select>
+              )}
+              {subTab === 'coupons' && (
+                <select aria-label="Coupon status" value={couponStatusFilter} onChange={e => setCouponStatusFilter(e.target.value)} className={fieldClass + ' sm:w-44'}>
+                  <option value="">All statuses</option>{Object.keys(STATUS_BADGE).map(status => <option key={status}>{status}</option>)}
+                </select>
+              )}
+              {subTab !== 'influencers' && (
+                <select aria-label="Filter by influencer" value={couponInfluencerFilter} onChange={e => setCouponInfluencerFilter(e.target.value)} className={fieldClass + ' sm:w-44'}>
+                  <option value="">All influencers</option>{influencerOptions.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
+                </select>
+              )}
             </div>
-          </div>
-
-          {/* Filters Bar */}
-          <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex flex-wrap items-center gap-2.5 text-xs">
-            <div className="relative flex-1 min-w-[200px]">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-              <input
-                value={couponSearch}
-                onChange={(e) => setCouponSearch(e.target.value)}
-                placeholder="Search code, coupon name, influencer, customer..."
-                className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg outline-none focus:border-[#C89B62]"
-              />
+            {subTab === 'coupons' && (
+              <details className="group rounded-xl bg-[#f7f5f2] px-3 py-2">
+                <summary className="cursor-pointer py-1.5 text-sm font-semibold text-stone-700">Date range {fromDate || toDate ? '· Applied' : ''}</summary>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+                  <label className="text-sm font-medium min-w-0">From<input aria-label="From date" type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} max={toDate || undefined} className={fieldClass + ' mt-1 bg-white'} /></label>
+                  <label className="text-sm font-medium min-w-0">To<input aria-label="To date" type="date" value={toDate} onChange={e => setToDate(e.target.value)} min={fromDate || undefined} className={fieldClass + ' mt-1 bg-white'} /></label>
+                </div>
+              </details>
+            )}
+            <div className="flex items-center justify-between gap-2 text-sm text-stone-500" aria-live="polite">
+              <span>{loading ? 'Updating…' : filtered.length + ' ' + (subTab === 'redemptions' ? 'redemptions' : subTab)}</span>
+              {hasFilters && <button type="button" onClick={clearFilters} className="min-h-9 px-2 font-semibold text-[#79552c] hover:underline">Clear filters</button>}
             </div>
+          </section>
+          {loadError && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 flex flex-wrap items-center justify-between gap-2"><span>{loadError}</span><button type="button" className={secondaryButton} onClick={loadData}>Retry</button></div>}
+          {loading && filtered.length === 0 ? (
+            <div role="status" className="flex items-center justify-center gap-3 p-12 bg-white rounded-2xl border border-[#e7e1d9] text-sm text-stone-600"><RefreshCw className="size-5 animate-spin" /> Loading records…</div>
+          ) : !loadError && filtered.length === 0 ? (
+            <section className="bg-white border border-dashed border-[#d9d0c4] rounded-2xl text-center py-12 px-5">
+              <div className="mx-auto size-14 bg-[#f5eee5] rounded-2xl flex items-center justify-center text-[#805c33]">{subTab === 'influencers' ? <Users className="size-7" /> : <Ticket className="size-7" />}</div>
+              <h2 className="mt-4 text-lg font-semibold">{hasFilters ? 'No matching records' : subTab === 'influencers' ? 'No influencers yet' : subTab === 'coupons' ? 'No coupons yet' : 'No redemptions yet'}</h2>
+              <p className="text-sm text-stone-500 mt-1">{hasFilters ? 'Try another search or clear the filters.' : subTab === 'redemptions' ? 'Completed coupon sales will appear here.' : 'Create your first record to get started.'}</p>
+              {hasFilters ? <button type="button" className={secondaryButton + ' mt-4'} onClick={clearFilters}>Clear filters</button> : isAdmin && subTab !== 'redemptions' && <button type="button" className={primaryButton + ' mt-4'} onClick={subTab === 'influencers' ? openAddInfluencer : () => openCreateCoupon()}><Plus className="size-4" />{subTab === 'influencers' ? 'Add influencer' : 'Create coupon'}</button>}
+            </section>
+          ) : null}
 
-            <select
-              value={couponStatusFilter}
-              onChange={(e) => setCouponStatusFilter(e.target.value)}
-              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-medium"
-            >
-              <option value="">All Statuses</option>
-              <option value="Active">Active</option>
-              <option value="Scheduled">Scheduled</option>
-              <option value="Redeemed">Redeemed</option>
-              <option value="Limit reached">Limit reached</option>
-              <option value="Expired">Expired</option>
-              <option value="Disabled">Disabled</option>
-            </select>
-
-            <select
-              value={couponInfluencerFilter}
-              onChange={(e) => setCouponInfluencerFilter(e.target.value)}
-              className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-medium"
-            >
-              <option value="">All Influencers</option>
-              {influencers.map((i) => (
-                <option key={i.id} value={i.id}>
-                  {i.name}
-                </option>
+          {subTab === 'influencers' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-3 sm:gap-4">
+              {influencers.map(inf => (
+                <article key={inf.id} className="min-w-0 bg-white border border-[#e7e1d9] rounded-2xl p-4 sm:p-5 flex flex-col gap-4">
+                  <div className="flex items-start gap-3">
+                    <div className="size-12 rounded-full bg-[#efe5d9] text-[#755333] flex items-center justify-center text-lg font-bold shrink-0">{String(inf.name || '?').trim().split(/\s+/).slice(0,2).map((v:string)=>v[0]).join('').toUpperCase()}</div>
+                    <div className="flex-1 min-w-0"><h2 className="font-semibold text-lg leading-tight break-words">{inf.name}</h2><p className="mt-1 text-sm text-stone-500 break-all">{inf.instagramUsername || inf.phone || 'No contact added'}</p></div>
+                    <Status value={inf.status === 'active' ? 'Active' : 'Disabled'} />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3 rounded-xl bg-[#f7f5f2] p-3">
+                    <Stat label="Sales generated" value={formatMoney(inf.totalSalesGeneratedRupees)} />
+                    <Stat label="Discounts given" value={formatMoney(inf.totalDiscountsProvidedRupees)} />
+                    <Stat label="Redemptions" value={inf.totalRedemptions} />
+                    <Stat label="Coupons" value={inf.couponsCount} />
+                  </div>
+                  <div className="flex flex-wrap text-sm gap-x-3 gap-y-1 text-stone-600">
+                    <span>{inf.activeOffers} active · {inf.expiredOffers} expired</span>
+                    {inf.phone && inf.instagramUsername && <span>{inf.phone}</span>}
+                    {safeExternalUrl(inf.socialProfileUrl) && <a href={safeExternalUrl(inf.socialProfileUrl)} target="_blank" rel="noreferrer" className="inline-flex gap-1 items-center text-[#79552c] font-medium">Social profile <ExternalLink className="size-3.5" /></a>}
+                  </div>
+                  <div className="mt-auto grid grid-cols-2 gap-2">
+                    <button type="button" className={secondaryButton} onClick={() => openInfluencerProfile(inf.id)}><Eye className="size-4"/> Profile</button>
+                    {isAdmin && <><button type="button" className={primaryButton} onClick={() => openCreateCoupon(inf.id)}><Plus className="size-4"/> Coupon</button>
+                    <button type="button" className={secondaryButton} onClick={() => openEditInfluencer(inf)}><Edit3 className="size-4"/> Edit</button>
+                    <button type="button" className={secondaryButton} onClick={() => toggleInfluencerActive(inf)}>{inf.status === 'active' ? 'Deactivate' : 'Activate'}</button></>}
+                  </div>
+                </article>
               ))}
-            </select>
-
-            <input
-              type="date"
-              value={fromDate}
-              onChange={(e) => setFromDate(e.target.value)}
-              className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg"
-              title="From date"
-            />
-            <input
-              type="date"
-              value={toDate}
-              onChange={(e) => setToDate(e.target.value)}
-              className="px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg"
-              title="To date"
-            />
-          </div>
-
-          {/* Coupons Table */}
-          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase text-slate-500 font-bold">
-                    <th className="py-3 px-4">Coupon Code</th>
-                    <th className="py-3 px-4">Influencer</th>
-                    <th className="py-3 px-4">Discount</th>
-                    <th className="py-3 px-4">Redemptions / Limit</th>
-                    <th className="py-3 px-4">Expiry Date</th>
-                    <th className="py-3 px-4">Status</th>
-                    <th className="py-3 px-4 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {coupons.length === 0 ? (
-                    <tr>
-                      <td colSpan={7} className="py-12 text-center text-slate-500">
-                        No coupons found matching filters.
-                      </td>
-                    </tr>
-                  ) : (
-                    coupons.map((c) => (
-                      <tr key={c.id} className="hover:bg-slate-50/70">
-                        <td className="py-3 px-4">
-                          <div className="flex items-center gap-2">
-                            <span className="font-mono font-extrabold text-[#111827]">{c.couponCode}</span>
-                            <span
-                              className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase ${
-                                c.couponType === 'exclusive'
-                                  ? 'bg-[#FAF6EE] text-[#6E4E21] border border-[#C89B62]/50'
-                                  : 'bg-slate-100 text-slate-600'
-                              }`}
-                            >
-                              {c.couponType}
-                            </span>
-                          </div>
-                          <div className="text-[11px] text-slate-500 mt-0.5">{c.couponName}</div>
-                          {c.assignedCustomerName && (
-                            <div className="text-[10px] text-slate-500">
-                              Customer: {c.assignedCustomerName} ({c.assignedCustomerPhone || 'No mobile'})
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-slate-700 font-medium">
-                          {c.influencerName || 'Store General'}
-                        </td>
-                        <td className="py-3 px-4">
-                          <span className="font-bold text-[#8A652F]">{c.discountPercent}% OFF</span>
-                          {c.minPurchaseRupees > 0 && (
-                            <div className="text-[10px] text-slate-500">Min ₹{c.minPurchaseRupees}</div>
-                          )}
-                          {c.maxDiscountRupees !== null && (
-                            <div className="text-[10px] text-slate-500">Cap ₹{c.maxDiscountRupees}</div>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 font-mono font-semibold text-slate-800">
-                          {c.redemptionCount} / {c.maxRedemptions}
-                          {c.onePerCustomer && (
-                            <div className="text-[10px] font-sans text-slate-500">1 per customer</div>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
-                          {new Date(c.expiresAt).toLocaleString('en-IN', {
-                            dateStyle: 'medium',
-                            timeStyle: 'short',
-                          })}
-                        </td>
-                        <td className="py-3 px-4">
-                          <span
-                            className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                              STATUS_BADGE[c.displayStatus] || 'bg-slate-100 text-slate-700'
-                            }`}
-                          >
-                            {c.displayStatus}
-                          </span>
-                        </td>
-                        <td className="py-3 px-4 text-right whitespace-nowrap space-x-1">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              navigator.clipboard.writeText(c.couponCode)
-                              toast.success(`Copied ${c.couponCode}`)
-                            }}
-                            className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-100 text-slate-700 cursor-pointer"
-                            title="Copy Coupon Code"
-                          >
-                            <Copy className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => openCouponQrModal(c)}
-                            className="p-1.5 rounded-lg border border-[#C89B62]/60 bg-[#FAF6EE] hover:bg-[#F3E9D7] text-[#5C411C] cursor-pointer"
-                            title="Optional Coupon QR Code"
-                          >
-                            <QrCode className="w-3.5 h-3.5" />
-                          </button>
-                          {isAdmin && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() => openEditCoupon(c)}
-                                className="px-2 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 font-semibold text-slate-700 cursor-pointer"
-                              >
-                                Edit
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => toggleCouponStatus(c)}
-                                className="px-2 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 font-semibold text-slate-600 cursor-pointer"
-                              >
-                                {c.status === 'active' ? 'Disable' : 'Enable'}
-                              </button>
-                            </>
-                          )}
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
             </div>
-          </div>
-        </div>
+          )}
+
+          {subTab === 'coupons' && (
+            <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-3 sm:gap-4">
+              {coupons.map(c => {
+                const max = Number(c.maxRedemptions) || 1
+                const used = Number(c.redemptionCount) || 0
+                return <article key={c.id} className="min-w-0 bg-white border border-[#e7e1d9] rounded-2xl overflow-hidden flex flex-col">
+                  <div className="p-4 sm:p-5 border-b border-dashed border-[#ded6cb] bg-[#fbf8f3]">
+                    <div className="flex justify-between gap-2 items-center"><span className="text-xs font-semibold text-stone-600">{c.couponType === 'exclusive' ? 'Single-use giveaway' : 'Public offer'}</span><Status value={c.displayStatus}/></div>
+                    <div className="mt-4 flex gap-3 justify-between items-end">
+                      <div className="min-w-0"><div className="text-3xl sm:text-4xl font-bold tracking-tight text-[#302820]">{c.discountPercent}<span className="text-xl">%</span><span className="text-sm font-semibold ml-1">OFF</span></div><h2 className="text-sm font-medium mt-1 break-words">{c.couponName}</h2></div>
+                      <div className="min-w-0 max-w-[55%] text-right"><div className="text-xs text-stone-500">Coupon code</div><div className="font-mono font-bold text-sm sm:text-base break-all mt-1">{c.couponCode}</div></div>
+                    </div>
+                  </div>
+                  <div className="p-4 sm:p-5 flex flex-col flex-1 gap-3">
+                    <div className="grid grid-cols-2 gap-3">
+                      <Stat label="Influencer" value={c.influencerName || 'Store offer'} />
+                      <Stat label="Expires" value={formatDate(c.expiresAt)} />
+                      {c.minPurchaseRupees > 0 && <Stat label="Minimum purchase" value={formatMoney(c.minPurchaseRupees)} />}
+                      {c.maxDiscountRupees != null && <Stat label="Discount cap" value={formatMoney(c.maxDiscountRupees)} />}
+                    </div>
+                    {c.assignedCustomerName && <p className="text-sm break-words text-stone-600">Assigned to {c.assignedCustomerName} {c.assignedCustomerPhone && '· ' + c.assignedCustomerPhone}</p>}
+                    <div>
+                      <div className="flex justify-between text-sm"><span className="text-stone-600">Redemptions</span><span className="font-semibold tabular-nums">{used} / {max}</span></div>
+                      <div className="h-2 mt-2 rounded-full bg-stone-100 overflow-hidden" role="progressbar" aria-label="Coupon redemptions" aria-valuemin={0} aria-valuemax={max} aria-valuenow={Math.min(used,max)}><div className="h-full rounded-full bg-[#9c754b]" style={{width: Math.max(0, Math.min(100, used/max*100))+'%'}} /></div>
+                      {c.onePerCustomer && <p className="text-xs mt-1 text-stone-500">One use per customer</p>}
+                    </div>
+                    <div className="mt-auto grid grid-cols-2 gap-2 pt-2">
+                      <button type="button" className={primaryButton} onClick={() => copyText(c.couponCode, 'Coupon code copied')}><Copy className="size-4" /> Copy code</button>
+                      <button type="button" className={secondaryButton} onClick={() => openCouponQrModal(c)}><QrCode className="size-4" /> QR &amp; share</button>
+                      {isAdmin && <><button type="button" className={secondaryButton} onClick={() => openEditCoupon(c)}><Edit3 className="size-4" /> Edit</button><button type="button" className={secondaryButton} onClick={() => toggleCouponStatus(c)}>{c.status === 'active' ? 'Disable' : 'Enable'}</button></>}
+                    </div>
+                  </div>
+                </article>
+              })}
+            </div>
+          )}
+
+          {subTab === 'redemptions' && (
+            <div className="space-y-3">
+              {redemptions.map(r => (
+                <article key={r.id} className="bg-white border border-[#e7e1d9] rounded-2xl p-4 sm:p-5 min-w-0">
+                  <div className="flex justify-between items-start gap-3 flex-wrap">
+                    <div className="min-w-0"><h2 className="font-semibold break-all">{r.invoiceNo}</h2><p className="mt-1 text-sm text-stone-500">{formatDate(r.redeemedAt, true)}</p></div>
+                    <Status value={r.status === 'reinstated' ? 'Reinstated' : 'Redeemed'} />
+                  </div>
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mt-4">
+                    <Stat label="Coupon" value={r.couponCode + ' · ' + r.discountPercent + '%'} />
+                    <Stat label="Influencer" value={r.influencerName || 'Store offer'} />
+                    <Stat label="Customer" value={r.customerName || 'Walk-in'} />
+                    <Stat label="Cashier" value={r.cashierName || '—'} />
+                    {r.customerPhone && <Stat label="Mobile" value={r.customerPhone} />}
+                    <Stat label="Discount" value={'−' + formatMoney(r.discountAppliedRupees)} />
+                    <Stat label="Bill total" value={formatMoney(r.billFinalTotalRupees)} />
+                  </div>
+                  {isAdmin && r.status === 'redeemed' && <button type="button" className={secondaryButton + ' mt-4 w-full sm:w-auto'} onClick={() => { setReinstateTarget(r); setReinstateReason('') }}><RotateCcw className="size-4"/> Reinstate coupon</button>}
+                </article>
+              ))}
+            </div>
+          )}
+        </>
       )}
-
-      {/* TAB 3: REDEMPTION HISTORY */}
-      {subTab === 'redemptions' && (
-        <div className="space-y-4">
-          <div className="bg-white border border-slate-200 rounded-xl p-3.5 flex items-center gap-3">
-            <div className="relative flex-1 max-w-md">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-              <input
-                value={redemptionSearch}
-                onChange={(e) => setRedemptionSearch(e.target.value)}
-                placeholder="Search invoice, coupon code, customer, cashier..."
-                className="w-full pl-9 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs outline-none focus:border-[#C89B62]"
-              />
-            </div>
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs">
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase text-slate-500 font-bold">
-                    <th className="py-3 px-4">Date</th>
-                    <th className="py-3 px-4">Invoice</th>
-                    <th className="py-3 px-4">Coupon</th>
-                    <th className="py-3 px-4">Influencer</th>
-                    <th className="py-3 px-4">Customer</th>
-                    <th className="py-3 px-4">Cashier</th>
-                    <th className="py-3 px-4 text-right">Discount</th>
-                    <th className="py-3 px-4 text-right">Bill Total</th>
-                    <th className="py-3 px-4">Status</th>
-                    {isAdmin && <th className="py-3 px-4 text-right">Action</th>}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100">
-                  {redemptions.length === 0 ? (
-                    <tr>
-                      <td colSpan={isAdmin ? 10 : 9} className="py-12 text-center text-slate-500">
-                        No coupon redemptions recorded yet.
-                      </td>
-                    </tr>
-                  ) : (
-                    redemptions.map((r) => (
-                      <tr key={r.id} className="hover:bg-slate-50/70">
-                        <td className="py-3 px-4 text-slate-600 whitespace-nowrap">
-                          {new Date(r.redeemedAt).toLocaleString('en-IN')}
-                        </td>
-                        <td className="py-3 px-4 font-mono font-bold text-slate-900">{r.invoiceNo}</td>
-                        <td className="py-3 px-4">
-                          <span className="font-mono font-bold text-[#8A652F]">{r.couponCode}</span>
-                          <div className="text-[10px] text-slate-500">{r.discountPercent}% OFF</div>
-                        </td>
-                        <td className="py-3 px-4">{r.influencerName}</td>
-                        <td className="py-3 px-4">
-                          <div className="font-semibold text-slate-800">{r.customerName}</div>
-                          {r.customerPhone && (
-                            <div className="text-[10px] font-mono text-slate-500">{r.customerPhone}</div>
-                          )}
-                        </td>
-                        <td className="py-3 px-4">{r.cashierName}</td>
-                        <td className="py-3 px-4 text-right font-mono font-bold text-amber-800">
-                          -{formatMoney(r.discountAppliedRupees)}
-                        </td>
-                        <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
-                          {formatMoney(r.billFinalTotalRupees)}
-                        </td>
-                        <td className="py-3 px-4">
-                          <span
-                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                              r.status === 'reinstated'
-                                ? 'bg-amber-100 text-amber-800'
-                                : 'bg-slate-900 text-[#E8C99B]'
-                            }`}
-                          >
-                            {r.status}
-                          </span>
-                        </td>
-                        {isAdmin && (
-                          <td className="py-3 px-4 text-right">
-                            {r.status === 'redeemed' && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setReinstateTarget(r)
-                                  setReinstateReason('')
-                                }}
-                                className="px-2.5 py-1 rounded-lg border border-slate-200 hover:bg-slate-100 text-[11px] font-semibold text-slate-700 cursor-pointer"
-                              >
-                                Reinstate
-                              </button>
-                            )}
-                          </td>
-                        )}
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* MODAL: ADD / EDIT INFLUENCER */}
       {isInfModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-md shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-[#161210] text-white">
-              <h3 className="text-sm font-extrabold">
+        <div className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div role="dialog" aria-modal="true" aria-label="Influencer form" className="bg-white rounded-t-2xl sm:rounded-2xl border border-slate-200 w-full max-w-md max-h-[92dvh] overflow-y-auto overscroll-contain shadow-2xl">
+            <div className="flex items-center justify-between px-4 sm:px-6 py-3 border-b border-slate-200 bg-[#24201d] text-white sticky top-0 z-10 gap-3">
+              <h3 className="text-base font-semibold break-words">
                 {editingInf ? 'Edit Influencer' : 'Add Influencer'}
               </h3>
-              <button type="button" onClick={() => setIsInfModalOpen(false)} className="cursor-pointer">
-                <X className="w-4 h-4 text-slate-300" />
+              <button type="button" onClick={() => setIsInfModalOpen(false)} aria-label="Close dialog" className="cursor-pointer shrink-0 min-h-11 min-w-11 flex items-center justify-center rounded-lg hover:bg-white/10">
+                <X className="w-5 h-5 text-white" />
               </button>
             </div>
-            <form onSubmit={handleSaveInfluencer} className="p-5 space-y-3 text-xs">
+            <form onSubmit={handleSaveInfluencer} className="p-4 sm:p-6 space-y-4 text-sm">
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Influencer Name *</label>
+                <label className="font-semibold text-slate-700 block mb-1">Influencer Name *</label>
                 <input
                   required
                   value={infForm.name}
                   onChange={(e) => setInfForm({ ...infForm, name: e.target.value })}
                   placeholder="e.g. Arun Style"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  className="w-full min-w-0 min-h-12 px-3 py-2.5 text-base bg-white border border-stone-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b9966d]/50"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">Instagram Username</label>
+                  <label className="font-semibold text-slate-700 block mb-1">Instagram Username</label>
                   <input
                     value={infForm.instagramUsername}
                     onChange={(e) => setInfForm({ ...infForm, instagramUsername: e.target.value })}
                     placeholder="@arun_style"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                    className="w-full min-w-0 min-h-12 px-3 py-2.5 text-base bg-white border border-stone-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b9966d]/50"
                   />
                 </div>
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">Mobile Number</label>
+                  <label className="font-semibold text-slate-700 block mb-1">Mobile Number</label>
                   <input
                     value={infForm.phone}
                     onChange={(e) => setInfForm({ ...infForm, phone: e.target.value })}
                     placeholder="Optional"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono"
+                    className="w-full min-w-0 min-h-12 px-3 py-2.5 text-base bg-white border border-stone-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b9966d]/50 font-mono"
                   />
                 </div>
               </div>
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Social Profile URL</label>
+                <label className="font-semibold text-slate-700 block mb-1">Social Profile URL</label>
                 <input
                   value={infForm.socialProfileUrl}
                   onChange={(e) => setInfForm({ ...infForm, socialProfileUrl: e.target.value })}
                   placeholder="https://instagram.com/..."
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  className="w-full min-w-0 min-h-12 px-3 py-2.5 text-base bg-white border border-stone-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b9966d]/50"
                 />
               </div>
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Notes</label>
+                <label className="font-semibold text-slate-700 block mb-1">Notes</label>
                 <textarea
                   rows={2}
                   value={infForm.notes}
                   onChange={(e) => setInfForm({ ...infForm, notes: e.target.value })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  className="w-full min-w-0 min-h-12 px-3 py-2.5 text-base bg-white border border-stone-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b9966d]/50"
                 />
               </div>
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Status</label>
+                <label className="font-semibold text-slate-700 block mb-1">Status</label>
                 <select
                   value={infForm.status}
                   onChange={(e) => setInfForm({ ...infForm, status: e.target.value as 'active' | 'inactive' })}
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  className="w-full min-w-0 min-h-12 px-3 py-2.5 text-base bg-white border border-stone-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b9966d]/50"
                 >
                   <option value="active">Active</option>
                   <option value="inactive">Inactive</option>
                 </select>
               </div>
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+              <div className="sticky bottom-0 bg-white flex justify-end gap-2 pt-3 pb-2 border-t border-slate-200">
                 <button
                   type="button"
                   onClick={() => setIsInfModalOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 font-semibold cursor-pointer"
+                  className="min-h-12 px-4 py-2.5 rounded-xl border border-stone-300 font-semibold cursor-pointer flex-1 sm:flex-none"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-5 py-2 rounded-xl bg-[#161210] text-[#E8C99B] font-bold cursor-pointer"
+                  className="min-h-12 px-5 py-2.5 rounded-xl bg-[#24201d] text-white font-semibold cursor-pointer flex-1 sm:flex-none disabled:opacity-50"
                 >
                   {submitting ? 'Saving...' : 'Save Influencer'}
                 </button>
@@ -1153,50 +860,50 @@ export const InfluencersPage: React.FC = () => {
 
       {/* MODAL: VIEW INFLUENCER PROFILE */}
       {viewingInfProfile && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-3xl max-h-[88vh] overflow-y-auto shadow-2xl">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-[#161210] text-white sticky top-0">
+        <div className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div role="dialog" aria-modal="true" aria-label="Influencer profile" className="bg-white rounded-t-2xl sm:rounded-2xl border border-slate-200 w-full max-w-3xl max-h-[92dvh] overflow-y-auto overscroll-contain shadow-2xl">
+            <div className="flex items-center justify-between px-4 sm:px-6 py-3 border-b border-slate-200 bg-[#24201d] text-white sticky top-0 z-10 gap-3">
               <div>
-                <h3 className="text-base font-extrabold">{viewingInfProfile.name}</h3>
-                <p className="text-[11px] text-[#E8C99B]">
+                <h3 className="text-base font-semibold">{viewingInfProfile.name}</h3>
+                <p className="text-xs text-[#E8C99B]">
                   {viewingInfProfile.instagramUsername || 'ALAN Influencer Partner'}
                   {viewingInfProfile.phone ? ` • ${viewingInfProfile.phone}` : ''}
                 </p>
               </div>
-              <button type="button" onClick={() => setViewingInfProfile(null)} className="cursor-pointer">
-                <X className="w-4 h-4 text-slate-300" />
+              <button type="button" onClick={() => setViewingInfProfile(null)} aria-label="Close dialog" className="cursor-pointer shrink-0 min-h-11 min-w-11 flex items-center justify-center rounded-lg hover:bg-white/10">
+                <X className="w-5 h-5 text-white" />
               </button>
             </div>
-            <div className="p-6 space-y-5 text-xs">
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div className="p-4 sm:p-6 space-y-5 text-sm">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
                   <div className="text-slate-500">Total Redemptions</div>
-                  <div className="text-lg font-extrabold text-slate-900">{viewingInfProfile.totalRedemptions}</div>
+                  <div className="text-lg font-semibold text-slate-900">{viewingInfProfile.totalRedemptions}</div>
                 </div>
                 <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
                   <div className="text-slate-500">Sales Generated</div>
-                  <div className="text-lg font-extrabold text-slate-900">
+                  <div className="text-lg font-semibold text-slate-900">
                     {formatMoney(viewingInfProfile.totalSalesGeneratedRupees)}
                   </div>
                 </div>
                 <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
                   <div className="text-slate-500">Discounts Given</div>
-                  <div className="text-lg font-extrabold text-[#8A652F]">
+                  <div className="text-lg font-semibold text-[#8A652F]">
                     {formatMoney(viewingInfProfile.totalDiscountsProvidedRupees)}
                   </div>
                 </div>
                 <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
                   <div className="text-slate-500">Offers</div>
-                  <div className="text-lg font-extrabold text-slate-900">
+                  <div className="text-lg font-semibold text-slate-900">
                     {viewingInfProfile.activeOffers} Active / {viewingInfProfile.expiredOffers} Exp
                   </div>
                 </div>
               </div>
 
               <div>
-                <h4 className="font-bold text-slate-900 mb-2">Associated Coupons</h4>
-                <div className="border border-slate-200 rounded-xl overflow-hidden">
-                  <table className="w-full text-left text-xs">
+                <h4 className="font-semibold text-slate-900 mb-2">Associated Coupons</h4>
+                <div className="border border-slate-200 rounded-xl overflow-x-auto">
+                  <table className="w-full min-w-[460px] text-left text-sm">
                     <thead className="bg-slate-50 border-b border-slate-200 text-slate-500">
                       <tr>
                         <th className="py-2 px-3">Code</th>
@@ -1209,7 +916,7 @@ export const InfluencersPage: React.FC = () => {
                     <tbody className="divide-y divide-slate-100">
                       {(viewingInfProfile.coupons || []).map((c: any) => (
                         <tr key={c.id}>
-                          <td className="py-2 px-3 font-mono font-bold">{c.couponCode}</td>
+                          <td className="py-2 px-3 font-mono font-semibold">{c.couponCode}</td>
                           <td className="py-2 px-3 capitalize">{c.couponType}</td>
                           <td className="py-2 px-3">{c.discountPercent}%</td>
                           <td className="py-2 px-3 font-mono">
@@ -1231,9 +938,9 @@ export const InfluencersPage: React.FC = () => {
               </div>
 
               <div>
-                <h4 className="font-bold text-slate-900 mb-2">Redemption History</h4>
-                <div className="border border-slate-200 rounded-xl overflow-hidden">
-                  <table className="w-full text-left text-xs">
+                <h4 className="font-semibold text-slate-900 mb-2">Redemption History</h4>
+                <div className="border border-slate-200 rounded-xl overflow-x-auto">
+                  <table className="w-full min-w-[460px] text-left text-sm">
                     <thead className="bg-slate-50 border-b border-slate-200 text-slate-500">
                       <tr>
                         <th className="py-2 px-3">Invoice</th>
@@ -1250,7 +957,7 @@ export const InfluencersPage: React.FC = () => {
                           <td className="py-2 px-3 font-mono">{r.couponCode}</td>
                           <td className="py-2 px-3">{r.customerName}</td>
                           <td className="py-2 px-3">-{formatMoney(r.discountAppliedRupees)}</td>
-                          <td className="py-2 px-3 font-bold">{formatMoney(r.billFinalTotalRupees)}</td>
+                          <td className="py-2 px-3 font-semibold">{formatMoney(r.billFinalTotalRupees)}</td>
                         </tr>
                       ))}
                       {(viewingInfProfile.redemptions || []).length === 0 && (
@@ -1271,37 +978,38 @@ export const InfluencersPage: React.FC = () => {
 
       {/* MODAL: CREATE / EDIT COUPON */}
       {isCouponModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-2xl max-h-[90vh] overflow-y-auto shadow-2xl">
-            <div className="flex items-center justify-between px-6 py-4 border-b border-slate-200 bg-[#161210] text-white sticky top-0 z-10">
-              <h3 className="text-sm font-extrabold">
+        <div className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div role="dialog" aria-modal="true" aria-label="Coupon form" className="bg-white rounded-t-2xl sm:rounded-2xl border border-slate-200 w-full max-w-2xl max-h-[92dvh] overflow-y-auto overscroll-contain shadow-2xl">
+            <div className="flex items-center justify-between px-4 sm:px-6 py-3 border-b border-slate-200 bg-[#24201d] text-white sticky top-0 z-10 gap-3">
+              <h3 className="text-base font-semibold break-words">
                 {editingCoupon ? `Edit Coupon (${editingCoupon.couponCode})` : 'Create ALAN Coupon'}
               </h3>
-              <button type="button" onClick={() => setIsCouponModalOpen(false)} className="cursor-pointer">
-                <X className="w-4 h-4 text-slate-300" />
+              <button type="button" onClick={() => setIsCouponModalOpen(false)} aria-label="Close dialog" className="cursor-pointer shrink-0 min-h-11 min-w-11 flex items-center justify-center rounded-lg hover:bg-white/10">
+                <X className="w-5 h-5 text-white" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveCoupon} className="p-6 space-y-4 text-xs">
+            <form onSubmit={handleSaveCoupon} className="p-4 sm:p-4 sm:p-6 space-y-5 text-sm">
               {!editingCoupon && (
-                <div className="grid grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 p-1 bg-slate-100 rounded-xl">
                   <button
                     type="button"
                     onClick={() =>
                       setCouponForm({
                         ...couponForm,
                         couponType: 'public',
+                        couponCode: '',
                         maxRedemptions: 50,
                         onePerCustomer: false,
                       })
                     }
-                    className={`py-2 rounded-lg font-bold cursor-pointer ${
+                    className={`min-h-16 px-3 py-3 rounded-lg font-semibold cursor-pointer ${
                       couponForm.couponType === 'public'
-                        ? 'bg-[#161210] text-[#E8C99B] shadow-xs'
+                        ? 'bg-[#24201d] text-white shadow-xs'
                         : 'text-slate-600'
                     }`}
                   >
-                    Public Coupon (Reusable e.g. ARUN10)
+                    <span className="block">Public coupon</span><span className="block text-xs mt-1 font-normal">Reusable code</span>
                   </button>
                   <button
                     type="button"
@@ -1309,49 +1017,49 @@ export const InfluencersPage: React.FC = () => {
                       setCouponForm({
                         ...couponForm,
                         couponType: 'exclusive',
-                        couponCode: generatePreviewCode('exclusive'),
+                        couponCode: '',
                         maxRedemptions: 1,
                         onePerCustomer: true,
                       })
                     }
-                    className={`py-2 rounded-lg font-bold cursor-pointer ${
+                    className={`min-h-16 px-3 py-3 rounded-lg font-semibold cursor-pointer ${
                       couponForm.couponType === 'exclusive'
-                        ? 'bg-[#161210] text-[#E8C99B] shadow-xs'
+                        ? 'bg-[#24201d] text-white shadow-xs'
                         : 'text-slate-600'
                     }`}
                   >
-                    Exclusive Coupon (Single-Use e.g. ALAN-X7K9P2)
+                    <span className="block">Exclusive coupon</span><span className="block text-xs mt-1 font-normal">Single-use giveaway</span>
                   </button>
                 </div>
               )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">Coupon Name *</label>
+                  <label className="font-semibold text-slate-700 block mb-1">Coupon Name *</label>
                   <input
                     required
                     value={couponForm.couponName}
                     onChange={(e) => setCouponForm({ ...couponForm, couponName: e.target.value })}
                     placeholder="e.g. Arun Reel Special 10%"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                    className="w-full min-w-0 min-h-12 px-3 py-2.5 text-base bg-white border border-stone-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b9966d]/50"
                   />
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">Coupon Code</label>
+                  <label className="font-semibold text-slate-700 block mb-1">Coupon Code</label>
                   <div className="flex gap-1.5">
                     <input
-                      disabled={Boolean(editingCoupon)}
+                      disabled={Boolean(editingCoupon) || couponForm.couponType === 'exclusive'}
                       value={couponForm.couponCode}
                       onChange={(e) =>
                         setCouponForm({ ...couponForm, couponCode: e.target.value.toUpperCase() })
                       }
                       placeholder={
-                        couponForm.couponType === 'exclusive' ? 'ALAN-X7K9P2' : 'ARUN10'
+                        couponForm.couponType === 'exclusive' ? 'Auto-generated on save' : 'ARUN10'
                       }
-                      className="flex-1 px-3 py-2 border border-slate-300 rounded-lg font-mono uppercase disabled:bg-slate-100"
+                      className="flex-1 min-w-0 min-h-12 px-3 py-2.5 text-base border border-stone-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b9966d]/50 font-mono uppercase disabled:bg-slate-100"
                     />
-                    {!editingCoupon && (
+                    {!editingCoupon && couponForm.couponType === 'public' && (
                       <button
                         type="button"
                         onClick={() =>
@@ -1369,15 +1077,15 @@ export const InfluencersPage: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">Associated Influencer (Optional)</label>
+                  <label className="font-semibold text-slate-700 block mb-1">Associated Influencer (Optional)</label>
                   <select
                     disabled={Boolean(editingCoupon)}
                     value={couponForm.influencerId}
                     onChange={(e) => setCouponForm({ ...couponForm, influencerId: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg disabled:bg-slate-100"
+                    className="w-full min-w-0 min-h-12 px-3 py-2.5 text-base bg-white border border-stone-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b9966d]/50 disabled:bg-slate-100"
                   >
                     <option value="">Store General / None</option>
-                    {influencers.map((inf) => (
+                    {influencerOptions.map((inf) => (
                       <option key={inf.id} value={inf.id}>
                         {inf.name} {inf.instagramUsername ? `(${inf.instagramUsername})` : ''}
                       </option>
@@ -1386,7 +1094,10 @@ export const InfluencersPage: React.FC = () => {
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">Discount Percentage (1–100%) *</label>
+                  <label className="font-semibold text-slate-700 block mb-1">Discount Percentage (1–100%) *</label>
+                  <div className="flex flex-wrap gap-1.5 mb-2">
+                    {[5, 10, 15, 20, 50].map(pct => <button key={pct} type="button" aria-pressed={couponForm.discountPercent === pct} onClick={() => setCouponForm({ ...couponForm, discountPercent: pct })} className={'min-h-9 px-2.5 rounded-lg border text-sm font-semibold ' + (couponForm.discountPercent === pct ? 'bg-[#24201d] text-white border-[#24201d]' : 'bg-white border-stone-200 text-stone-700')}>{pct}%</button>)}
+                  </div>
                   <input
                     type="number"
                     min={1}
@@ -1396,59 +1107,35 @@ export const InfluencersPage: React.FC = () => {
                     onChange={(e) =>
                       setCouponForm({ ...couponForm, discountPercent: Number(e.target.value) })
                     }
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono"
+                    className="w-full min-w-0 min-h-12 px-3 py-2.5 text-base bg-white border border-stone-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b9966d]/50 font-mono"
                   />
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">Min Purchase Amount (₹ Optional)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={couponForm.minPurchaseRupees}
-                    onChange={(e) => setCouponForm({ ...couponForm, minPurchaseRupees: e.target.value })}
-                    placeholder="No minimum"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono"
-                  />
-                </div>
-
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Max Discount Amount (₹ Optional)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    value={couponForm.maxDiscountRupees}
-                    onChange={(e) => setCouponForm({ ...couponForm, maxDiscountRupees: e.target.value })}
-                    placeholder="No cap"
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono"
-                  />
-                </div>
-
-                <div>
-                  <label className="font-bold text-slate-700 block mb-1">Start Date & Time *</label>
+                  <label className="font-semibold text-slate-700 block mb-1">Start Date & Time *</label>
                   <input
                     type="datetime-local"
                     required
                     disabled={Boolean(editingCoupon)}
                     value={couponForm.startsAt}
                     onChange={(e) => setCouponForm({ ...couponForm, startsAt: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg disabled:bg-slate-100"
+                    className="w-full min-w-0 min-h-12 px-3 py-2.5 text-base bg-white border border-stone-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b9966d]/50 disabled:bg-slate-100"
                   />
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">Expiry Date & Time *</label>
+                  <label className="font-semibold text-slate-700 block mb-1">Expiry Date & Time *</label>
                   <input
                     type="datetime-local"
                     required
                     value={couponForm.expiresAt}
                     onChange={(e) => setCouponForm({ ...couponForm, expiresAt: e.target.value })}
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                    className="w-full min-w-0 min-h-12 px-3 py-2.5 text-base bg-white border border-stone-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b9966d]/50"
                   />
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">Max Redemptions</label>
+                  <label className="font-semibold text-slate-700 block mb-1">Max Redemptions</label>
                   <input
                     type="number"
                     min={1}
@@ -1457,29 +1144,60 @@ export const InfluencersPage: React.FC = () => {
                     onChange={(e) =>
                       setCouponForm({ ...couponForm, maxRedemptions: Number(e.target.value) })
                     }
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg font-mono disabled:bg-slate-100"
+                    className="w-full min-w-0 min-h-12 px-3 py-2.5 text-base bg-white border border-stone-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b9966d]/50 font-mono disabled:bg-slate-100"
                   />
                 </div>
 
                 <div>
-                  <label className="font-bold text-slate-700 block mb-1">Status</label>
+                  <label className="font-semibold text-slate-700 block mb-1">Status</label>
                   <select
                     value={couponForm.status}
                     onChange={(e) =>
                       setCouponForm({ ...couponForm, status: e.target.value as 'active' | 'inactive' })
                     }
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                    className="w-full min-w-0 min-h-12 px-3 py-2.5 text-base bg-white border border-stone-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b9966d]/50"
                   >
                     <option value="active">Active</option>
                     <option value="inactive">Disabled / Inactive</option>
                   </select>
                 </div>
 
+                <details className="sm:col-span-2 rounded-xl border border-stone-200 bg-[#faf9f7] p-3 sm:p-4" open={editingCoupon ? true : undefined}>
+                  <summary className="cursor-pointer py-2 font-semibold text-stone-800">Advanced settings</summary>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3">
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Min Purchase Amount (₹ Optional)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min={0}
+                    value={couponForm.minPurchaseRupees}
+                    onChange={(e) => setCouponForm({ ...couponForm, minPurchaseRupees: e.target.value })}
+                    placeholder="No minimum"
+                    className="w-full min-w-0 min-h-12 px-3 py-2.5 text-base bg-white border border-stone-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b9966d]/50 font-mono"
+                  />
+                </div>
+
+                <div>
+                  <label className="font-semibold text-slate-700 block mb-1">Max Discount Amount (₹ Optional)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min={0}
+                    value={couponForm.maxDiscountRupees}
+                    onChange={(e) => setCouponForm({ ...couponForm, maxDiscountRupees: e.target.value })}
+                    placeholder="No cap"
+                    className="w-full min-w-0 min-h-12 px-3 py-2.5 text-base bg-white border border-stone-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b9966d]/50 font-mono"
+                  />
+                </div>
+
                 <div className="sm:col-span-2 flex flex-wrap gap-4 pt-1">
                   <label className="inline-flex items-center gap-2 cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={couponForm.onePerCustomer}
+                      checked={couponForm.couponType === 'exclusive' || couponForm.onePerCustomer}
+                      disabled={couponForm.couponType === 'exclusive'}
+                      className="size-5 shrink-0 accent-[#79552c]"
                       onChange={(e) =>
                         setCouponForm({ ...couponForm, onePerCustomer: e.target.checked })
                       }
@@ -1492,6 +1210,7 @@ export const InfluencersPage: React.FC = () => {
                     <input
                       type="checkbox"
                       checked={couponForm.allowStacking}
+                      className="size-5 shrink-0 accent-[#79552c]"
                       onChange={(e) =>
                         setCouponForm({ ...couponForm, allowStacking: e.target.checked })
                       }
@@ -1502,9 +1221,15 @@ export const InfluencersPage: React.FC = () => {
                   </label>
                 </div>
 
+                    <label className="sm:col-span-2 block font-medium text-stone-700">Notes (optional)
+                      <textarea rows={2} value={couponForm.notes} onChange={e => setCouponForm({ ...couponForm, notes: e.target.value })} className={fieldClass + ' mt-1 py-3'} />
+                    </label>
+                  </div>
+                </details>
+
                 {couponForm.couponType === 'exclusive' && !editingCoupon && (
                   <div className="sm:col-span-2 p-3.5 bg-[#FAF6EE] border border-[#C89B62]/50 rounded-xl space-y-2.5">
-                    <div className="font-bold text-[#5C411C]">
+                    <div className="font-semibold text-[#5C411C]">
                       Optional: Assign Exclusive Coupon to Specific Customer
                     </div>
                     <select
@@ -1515,11 +1240,11 @@ export const InfluencersPage: React.FC = () => {
                         setCouponForm({
                           ...couponForm,
                           assignedCustomerId: cid,
-                          assignedCustomerName: c ? c.name : couponForm.assignedCustomerName,
-                          assignedCustomerPhone: c ? c.phone : couponForm.assignedCustomerPhone,
+                          assignedCustomerName: c ? c.name : '',
+                          assignedCustomerPhone: c ? c.phone : '',
                         })
                       }}
-                      className="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg"
+                      className="w-full min-w-0 min-h-12 px-3 py-2.5 text-base bg-white border border-stone-300 rounded-xl"
                     >
                       <option value="">Any customer with code (Single-use)</option>
                       {customers.map((c) => (
@@ -1528,40 +1253,43 @@ export const InfluencersPage: React.FC = () => {
                         </option>
                       ))}
                     </select>
-                    <div className="grid grid-cols-2 gap-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                       <input
+                        disabled={Boolean(couponForm.assignedCustomerId)}
                         value={couponForm.assignedCustomerName}
                         onChange={(e) =>
                           setCouponForm({ ...couponForm, assignedCustomerName: e.target.value })
                         }
                         placeholder="Winner Name (optional)"
-                        className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg"
+                        className="w-full min-w-0 min-h-12 px-3 py-2.5 text-base bg-white border border-stone-300 rounded-xl"
                       />
                       <input
+                        disabled={Boolean(couponForm.assignedCustomerId)}
+                        inputMode="tel"
                         value={couponForm.assignedCustomerPhone}
                         onChange={(e) =>
                           setCouponForm({ ...couponForm, assignedCustomerPhone: e.target.value })
                         }
                         placeholder="Customer Mobile (optional)"
-                        className="px-3 py-1.5 bg-white border border-slate-300 rounded-lg font-mono"
+                        className="w-full min-w-0 min-h-12 px-3 py-2.5 text-base bg-white border border-stone-300 rounded-xl font-mono"
                       />
                     </div>
                   </div>
                 )}
               </div>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-slate-200">
+              <div className="sticky bottom-0 bg-white flex justify-end gap-2 pt-3 pb-2 border-t border-slate-200">
                 <button
                   type="button"
                   onClick={() => setIsCouponModalOpen(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 font-semibold cursor-pointer"
+                  className="min-h-12 px-4 py-2.5 rounded-xl border border-stone-300 font-semibold cursor-pointer flex-1 sm:flex-none"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-5 py-2 rounded-xl bg-[#161210] text-[#E8C99B] font-bold cursor-pointer"
+                  className="min-h-12 px-5 py-2.5 rounded-xl bg-[#24201d] text-white font-semibold cursor-pointer flex-1 sm:flex-none disabled:opacity-50"
                 >
                   {submitting ? 'Saving...' : editingCoupon ? 'Save Coupon' : 'Create Coupon'}
                 </button>
@@ -1573,18 +1301,18 @@ export const InfluencersPage: React.FC = () => {
 
       {/* MODAL: OPTIONAL COUPON QR CODE */}
       {qrModalCoupon && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-sm shadow-2xl overflow-hidden text-center">
-            <div className="flex items-center justify-between px-5 py-3.5 bg-[#161210] text-white">
-              <span className="text-xs font-extrabold tracking-wide text-[#E8C99B]">
+        <div className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div role="dialog" aria-modal="true" aria-label="Coupon QR and sharing" className="bg-white rounded-t-2xl sm:rounded-2xl border border-slate-200 w-full max-w-sm max-h-[92dvh] overflow-y-auto overscroll-contain shadow-2xl text-center">
+            <div className="flex items-center justify-between px-4 sm:px-6 py-3 bg-[#24201d] text-white sticky top-0 z-10 gap-3">
+              <span className="text-sm font-semibold tracking-wide text-[#E8C99B]">
                 ALAN COUPON PASS
               </span>
-              <button type="button" onClick={() => setQrModalCoupon(null)} className="cursor-pointer">
-                <X className="w-4 h-4 text-slate-300" />
+              <button type="button" onClick={() => { qrRequest.current++; setQrModalCoupon(null) }} aria-label="Close dialog" className="cursor-pointer shrink-0 min-h-11 min-w-11 flex items-center justify-center rounded-lg hover:bg-white/10">
+                <X className="w-5 h-5 text-white" />
               </button>
             </div>
-            <div className="p-5 space-y-3 text-xs">
-              <div className="font-extrabold text-lg text-[#111827]">{qrModalCoupon.discountPercent}% OFF</div>
+            <div className="p-4 sm:p-6 space-y-4 text-sm">
+              <div className="font-semibold text-lg text-[#111827]">{qrModalCoupon.discountPercent}% OFF</div>
               <div className="text-slate-500">
                 {qrModalCoupon.couponName}
                 {qrModalCoupon.influencerName ? ` • ${qrModalCoupon.influencerName}` : ''}
@@ -1593,36 +1321,22 @@ export const InfluencersPage: React.FC = () => {
                 <img
                   src={qrModalDataUrl}
                   alt={qrModalCoupon.couponCode}
-                  className="w-48 h-48 mx-auto rounded-xl border border-slate-200"
+                  className="w-44 h-44 sm:w-48 sm:h-48 max-w-full mx-auto rounded-xl border border-slate-200"
                 />
               )}
-              <div className="font-mono font-extrabold text-base text-[#111827] bg-slate-100 py-2 rounded-xl">
+              <div className="font-mono font-semibold text-base text-[#111827] bg-slate-100 min-h-11 py-2 rounded-xl">
                 {qrModalCoupon.couponCode}
               </div>
-              <div className="flex items-center justify-between gap-2 bg-[#FAF6EE] border border-[#C89B62]/40 rounded-xl px-2.5 py-1.5 text-[11px] text-[#6E4E21]">
-                <span className="truncate font-mono">{buildCouponShareUrl(qrModalCoupon.couponCode)}</span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    navigator.clipboard.writeText(buildCouponShareUrl(qrModalCoupon.couponCode))
-                    toast.success('Copied discount link')
-                  }}
-                  className="font-bold underline shrink-0 cursor-pointer"
-                >
-                  Copy Link
-                </button>
-              </div>
-              <p className="text-[11px] text-slate-500">
-                Scanning opens the ALAN Coupon Pass link on a phone and validates cleanly at POS billing.
+              <p className="text-xs text-slate-500">
+                Show this QR or tell the cashier the code. Valid until {formatDate(qrModalCoupon.expiresAt, true)}.
               </p>
-              <div className="grid grid-cols-2 gap-2 pt-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => {
-                    navigator.clipboard.writeText(qrModalCoupon.couponCode)
-                    toast.success('Copied code')
+                    void copyText(qrModalCoupon.couponCode, 'Coupon code copied')
                   }}
-                  className="py-2 rounded-xl border border-slate-200 hover:bg-slate-50 font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                  className="min-h-11 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
                 >
                   <Copy className="w-3.5 h-3.5" />
                   Copy Code
@@ -1630,7 +1344,7 @@ export const InfluencersPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => downloadBrandedCouponQrPng(qrModalCoupon)}
-                  className="py-2 rounded-xl bg-[#161210] text-[#E8C99B] font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                  className="min-h-11 py-2 rounded-xl bg-[#24201d] text-white font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
                 >
                   <Download className="w-3.5 h-3.5" />
                   Download QR
@@ -1638,7 +1352,7 @@ export const InfluencersPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => handleShareCoupon(qrModalCoupon)}
-                  className="py-2 rounded-xl border border-slate-200 hover:bg-slate-50 font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                  className="min-h-11 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
                 >
                   <Share2 className="w-3.5 h-3.5" />
                   Share
@@ -1646,7 +1360,7 @@ export const InfluencersPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => handlePrintCoupon(qrModalCoupon)}
-                  className="py-2 rounded-xl border border-slate-200 hover:bg-slate-50 font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
+                  className="min-h-11 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 font-semibold inline-flex items-center justify-center gap-1 cursor-pointer"
                 >
                   <Printer className="w-3.5 h-3.5" />
                   Print
@@ -1659,42 +1373,42 @@ export const InfluencersPage: React.FC = () => {
 
       {/* MODAL: AUDITED COUPON REINSTATEMENT (FOR REFUNDS) */}
       {reinstateTarget && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl border border-slate-200 w-full max-w-md shadow-2xl overflow-hidden">
-            <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 bg-[#161210] text-white">
-              <h3 className="text-sm font-extrabold">
+        <div className="fixed inset-0 z-[70] bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <div role="dialog" aria-modal="true" aria-label="Reinstate coupon" className="bg-white rounded-t-2xl sm:rounded-2xl border border-slate-200 w-full max-w-md max-h-[92dvh] overflow-y-auto overscroll-contain shadow-2xl">
+            <div className="flex items-center justify-between px-4 sm:px-6 py-3 border-b border-slate-200 bg-[#24201d] text-white sticky top-0 z-10 gap-3">
+              <h3 className="text-base font-semibold break-words">
                 Audited Coupon Reinstatement — {reinstateTarget.couponCode}
               </h3>
-              <button type="button" onClick={() => setReinstateTarget(null)} className="cursor-pointer">
-                <X className="w-4 h-4 text-slate-300" />
+              <button type="button" onClick={() => setReinstateTarget(null)} aria-label="Close dialog" className="cursor-pointer shrink-0 min-h-11 min-w-11 flex items-center justify-center rounded-lg hover:bg-white/10">
+                <X className="w-5 h-5 text-white" />
               </button>
             </div>
-            <form onSubmit={handleReinstate} className="p-5 space-y-3 text-xs">
+            <form onSubmit={handleReinstate} className="p-4 sm:p-6 space-y-4 text-sm">
               <p className="text-slate-600">
                 Restores 1 usage credit for invoice <strong>{reinstateTarget.invoiceNo}</strong> with a permanent audit entry.
               </p>
               <div>
-                <label className="font-bold text-slate-700 block mb-1">Audit Reason *</label>
+                <label className="font-semibold text-slate-700 block mb-1">Audit Reason *</label>
                 <input
                   required
                   value={reinstateReason}
                   onChange={(e) => setReinstateReason(e.target.value)}
                   placeholder="e.g. Full invoice refund processed by Admin"
-                  className="w-full px-3 py-2 border border-slate-300 rounded-lg"
+                  className="w-full min-w-0 min-h-12 px-3 py-2.5 text-base bg-white border border-stone-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b9966d]/50"
                 />
               </div>
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-200">
+              <div className="sticky bottom-0 bg-white flex justify-end gap-2 pt-3 pb-2 border-t border-slate-200">
                 <button
                   type="button"
                   onClick={() => setReinstateTarget(null)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 font-semibold cursor-pointer"
+                  className="min-h-12 px-4 py-2.5 rounded-xl border border-stone-300 font-semibold cursor-pointer flex-1 sm:flex-none"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="px-5 py-2 rounded-xl bg-[#161210] text-[#E8C99B] font-bold cursor-pointer"
+                  className="min-h-12 px-5 py-2.5 rounded-xl bg-[#24201d] text-white font-semibold cursor-pointer flex-1 sm:flex-none disabled:opacity-50"
                 >
                   Confirm Reinstate
                 </button>
@@ -1706,3 +1420,4 @@ export const InfluencersPage: React.FC = () => {
     </div>
   )
 }
+
